@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/nanonet-core",
+    "crates/nanonet-cli",
+]
+resolver = "2"

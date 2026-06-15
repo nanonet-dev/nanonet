@@ -1,0 +1,11 @@
+# Block the compiled target directory for the entire workspace
+/target/
+
+# Block log files that might be generated during testing
+/*.log
+
+# If you ever use environment variables for configuration
+.env
+
+# Ignore local VS Code configuration
+.vscode/

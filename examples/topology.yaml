@@ -1,0 +1,33 @@
+# sudo nanonet up my_topology.yaml
+
+# topology.yaml
+nodes:
+  - name: h1
+    type: Host
+    ip: 10.0.0.1
+  - name: h2
+    type: Host
+    ip: 10.0.0.2
+  - name: h3
+    type: Host
+    ip: 10.0.0.3
+
+  # A standard, isolated Linux Bridge (No controller, standard layer-2 learning)
+  - name: s1
+    type: Switch
+    switch_type: LinuxBridge
+
+  # An Open vSwitch instance pointing to an external SDN Controller
+  - name: s2
+    type: Switch
+    switch_type: OpenvSwitch
+    controller: "tcp:127.0.0.1:6633"
+
+links:
+  - node_a: h1
+    node_b: s1
+  - node_a: h2
+    node_b: s2
+  # This link connects the two switches, making it a hybrid network!
+  - node_a: s1
+    node_b: s2
