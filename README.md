@@ -14,7 +14,7 @@
   <strong>A lightweight, high-performance network emulator written natively in Rust.</strong>
 </p>
 
-Unlike traditional tools that rely on spawning external bash processes (like `ip netns exec`), **nanonet** interacts directly with the Linux kernel via native system calls (`nix`) and Netlink sockets (`rtnetlink`). This architecture minimizes overhead, maximizes speed, and provides robust type safety for software-defined networking experiments.
+**nanonet** is inspired by [Mininet](https://github.com/mininet/mininet)'s  approach to network emulation, bringing the same paradigm to a modern Rust-native implementation. Unlike traditional tools that rely on spawning external bash processes (like `ip netns exec`), **nanonet** interacts directly with the Linux kernel via native system calls (`nix`) and Netlink sockets (`rtnetlink`).
 
 ---
 
@@ -130,5 +130,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
 ```
