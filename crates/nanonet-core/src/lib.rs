@@ -7,7 +7,9 @@
  *     ├── namespace.rs     # Low-level Linux netns management
  *     ├── host.rs          # Active Host process tracking
  *     ├── switch.rs        # Linux Bridge / OVS controls
+ *     ├── shell.rs         # Interactive REPL ("nanonet>")
  *     └── link.rs          # Veth pair creation and wiring
  */
 pub mod topology;
 pub mod runtime;
+pub mod config;

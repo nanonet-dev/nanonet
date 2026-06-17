@@ -5,12 +5,15 @@ nodes:
   - name: h1
     type: Host
     ip: 10.0.0.1
+    subnet_mask: 24
   - name: h2
     type: Host
     ip: 10.0.0.2
+    subnet_mask: 24
   - name: h3
     type: Host
     ip: 10.0.0.3
+    subnet_mask: 24
 
   # A standard, isolated Linux Bridge (No controller, standard layer-2 learning)
   - name: s1

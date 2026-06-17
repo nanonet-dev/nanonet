@@ -1,5 +1,5 @@
 [package]
-name = "nanonet-core"
+name = "nanonet"
 version = "0.1.0"
 edition = "2024"
 
