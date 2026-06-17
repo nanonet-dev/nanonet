@@ -52,6 +52,18 @@ impl Topology {
         self
     }
 
+    pub fn hosts(&self) -> &[HostConfig] {
+        &self.hosts
+    }
+
+    pub fn switches(&self) -> &[SwitchConfig] {
+        &self.switches
+    }
+
+    pub fn links(&self) -> &[LinkConfig] {
+        &self.links
+    }
+
     pub fn run(self) {
         let runtime = Runtime::new(self);
         runtime.run();

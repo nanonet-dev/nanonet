@@ -32,12 +32,24 @@ impl HostConfig {
             subnet_mask: subnet_mask, 
         }    
     }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn ip(&self) -> IpAddr {
+        self.ip
+    }
+
+    pub fn subnet_mask(&self) -> u8 {
+        self.subnet_mask
+    }
 }
 
 pub enum SwitchType {
     LinuxBridge,
     OpenvSwitch {
-        controller: Option<String>,
+        controller: Option<String>, // e.g., "127.0.0.1:6653" or "tcp:10.0.0.100:6653"
     },
 }
 
@@ -53,6 +65,14 @@ impl SwitchConfig {
             switch_type: switch_type,
         }    
     }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn switch_type(&self) -> &SwitchType {
+        &self.switch_type
+    }
 }
 
 pub struct LinkConfig {
@@ -66,5 +86,13 @@ impl LinkConfig {
             node1: node1.to_string(),
             node2: node2.to_string(),
         }    
+    }
+
+    pub fn node1(&self) -> &str {
+        &self.node1
+    }
+
+    pub fn node2(&self) -> &str {
+        &self.node2
     }
 }

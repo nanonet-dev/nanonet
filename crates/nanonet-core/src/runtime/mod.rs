@@ -1,5 +1,8 @@
 use crate::topology::Topology;
 
+mod shell;
+use shell::Shell;
+
 pub struct Runtime {
     topology: Topology,
 }
@@ -10,8 +13,8 @@ impl Runtime {
         Self { topology }
     }
 
-    pub fn run(self) -> Self {
-        println!("Topology is running!");
-        self
+    pub fn run(self) {
+        let shell = Shell::new(self.topology);
+        shell.run();
     }
 }
