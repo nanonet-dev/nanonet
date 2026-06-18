@@ -6,7 +6,7 @@ description = "A lightweight, high-performance network emulator written natively
 license = "MIT"
 repository = "https://github.com/nanonet-project/nanonet"
 homepage = "https://github.com/nanonet-project"
-readme = "../README.md"
+readme = "../../README.md"
 keywords = ["network", "emulation"]
 
 [dependencies]
