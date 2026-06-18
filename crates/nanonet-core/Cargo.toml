@@ -2,5 +2,11 @@
 name = "nanonet"
 version = "0.1.0"
 edition = "2024"
+description = "A lightweight, high-performance network emulator written natively in Rust"
+license = "MIT"
+repository = "https://github.com/nanonet-project/nanonet"
+homepage = "https://github.com/nanonet-project"
+readme = "README.md"
+keywords = ["network", "emulation"]
 
 [dependencies]

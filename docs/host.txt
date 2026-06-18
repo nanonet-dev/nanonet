@@ -1,0 +1,45 @@
+
+Creating a persistent network namespace natively involves two syscalls:
+1. unshare(CLONE_NEWNET), creates a new netns for the current thread
+2. mount(), binds/mounts the new netns to /var/run/netns/<name> so it persists after the process exits and shows up in "ip netns list"
+
+For this we use nix crate.
+
+Once the namespace is created and binded, running a process inside it means:
+1. Opening namespace file: File::open("/var/run/netns/<name>")
+2. Call setns(fd, CLONE_NEWNET) using nix::sched::setns
+3. The current thread is now inside that namespace
+
+Later host.rs will use this pattern to spawn processes (like shell, or an HTTP sever) inside the host's namespace.
+
+After netns creation, we need to:
+1. Bring up lo (loopback) interface. By default it is down.
+2. Attach veth pairs (if defined in the topology).
+
+
+This is done via bash as follows:
+
+# Creates the namespace and bind-mounts it to /var/run/netns/my_ns
+sudo ip netns add my_ns
+
+# Spawns a process (e.g., a bash shell or an HTTP server) inside 'my_ns'
+sudo ip netns exec my_ns bash
+
+# Bring back the lo interface
+sudo ip netns exec my_ns ip link set lo up
+
+
+
+# Create and attach veth
+# 1. Create a veth pair on the host (veth-host <--> veth-ns)
+sudo ip link add veth-host type veth peer name veth-ns
+
+# 2. Move one end of the pair into the network namespace
+sudo ip link set veth-ns netns my_ns
+
+# 3. Bring up the host-side interface
+sudo ip link set veth-host up
+
+# 4. Bring up the namespace-side interface and assign an IP address
+sudo ip netns exec my_ns ip link set veth-ns up
+sudo ip netns exec my_ns ip addr add 10.0.0.2/24 dev veth-ns

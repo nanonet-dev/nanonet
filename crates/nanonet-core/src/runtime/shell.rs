@@ -15,7 +15,7 @@ impl Shell {
         let stdin = io::stdin();
         let mut stdout = io::stdout();
 
-        println!("Nanonet Interactive Shell");
+        println!("--- Nanonet Interactive Shell ---");
         println!("Type 'help' for available commands.");
 
         loop {

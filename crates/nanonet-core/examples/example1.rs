@@ -3,9 +3,6 @@ use nanonet::topology::Topology;
 use nanonet::config::SwitchType;
 
 fn main() {
-
-    println!("This is an example.");
-
     Topology::new()
         .add_host("h1","10.0.0.1", 24)
         .add_host("h2","10.0.0.2", 24)
