@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/nanonet.svg" alt="nanonet logo" width="120" height="120">
+  <img src="https://raw.githubusercontent.com/nanonet-project/nanonet/refs/heads/main/assets/nanonet.svg" alt="nanonet logo" width="120" height="120">
 </p>
 
 <h1 align="center">nanonet</h1>
@@ -13,6 +13,8 @@
 <p align="center">
   <strong>A lightweight, high-performance network emulator written natively in Rust.</strong>
 </p>
+
+> **⚠️ Beta Notice:** This project is in early beta. Features are incomplete, APIs are unstable, and breaking changes will occur. Not recommended for production use.
 
 **nanonet** is inspired by [Mininet](https://github.com/mininet/mininet)'s  approach to network emulation, bringing the same paradigm to a modern Rust-native implementation. Unlike traditional tools that rely on spawning external bash processes (like `ip netns exec`), **nanonet** interacts directly with the Linux kernel via native system calls (`nix`) and Netlink sockets (`rtnetlink`).
 
@@ -48,18 +50,6 @@ To connect a Host to a Switch, **nanonet** provisions a local **Virtual Ethernet
 
 ---
 
-## Key Features
-
-* **Native Kernel Interaction (No Bash Spawning):**
-  Traditional emulators rely heavy-handedly on spawning external shell processes like `ip netns exec` or `ovs-vsctl`. **nanonet** talks directly to the Linux kernel using native `rtnetlink` sockets and `nix` system calls, removing process-forking overhead completely.
-
-* **Architecture Built for Speed:**
-  By leveraging Rust's safety and zero-cost abstractions, network topology provisioning, interface bridging, and namespace context switching happen directly within the execution thread at native binary speed.
-
-* **Decoupled & Testable Ecosystem:**
-  The project is split cleanly down the middle. `nanonet-core` is a pure, embeddable Rust library for systems engineers, while `nanonet-cli` provides an ergonomic, fast user interface.
----
-
 ## Project Structure
 
 ```text
@@ -69,37 +59,6 @@ nanonet/
 │   ├── nanonet-core/ # Core network isolation logic (namespaces, veth, netlink)
 │   └── nanonet-cli/  # Command-line interface and entry point
 └── examples/         # Topology deployment examples
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-
-Since **nanonet** manipulates Linux network namespaces natively, you will need a Linux environment and root/sudo privileges to run the core operations.
-
-### Building the Project
-
-Clone the repository and build the entire workspace:
-
-```bash
-cargo build
-```
-
-### Running the CLI
-
-```bash
-cargo run -p nanonet-cli
-```
-
-### Running Examples
-
-To deploy a sample topology, execute the built-in examples:
-
-```bash
-cargo run -p nanonet-core --example deploy_topology
-
 ```
 
 ---
