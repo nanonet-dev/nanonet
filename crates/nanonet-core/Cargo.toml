@@ -10,3 +10,4 @@ readme = "../../README.md"
 keywords = ["network", "emulation"]
 
 [dependencies]
+nix = { version = "0.31.3", features = ["sched", "mount"]}

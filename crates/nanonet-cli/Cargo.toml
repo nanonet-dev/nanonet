@@ -3,5 +3,9 @@ name = "nanonet-cli"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "nanonet"
+path = "src/main.rs"
+
 [dependencies]
 nanonet = { path = "../nanonet-core" }
