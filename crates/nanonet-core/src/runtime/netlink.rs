@@ -1,0 +1,241 @@
+use std::future::Future;
+use std::net::IpAddr;
+use std::os::fd::RawFd;
+
+use futures_util::{StreamExt, TryStreamExt};
+use rtnetlink::packet_core::{
+    DefaultNla, NLM_F_ACK, NLM_F_CREATE, NLM_F_REPLACE, NLM_F_REQUEST, NetlinkMessage,
+    NetlinkPayload,
+};
+use rtnetlink::packet_route::RouteNetlinkMessage;
+use rtnetlink::packet_route::tc::{TcAttribute, TcHandle, TcMessage};
+use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVeth};
+
+use crate::config::LinkParams;
+use crate::error::Result;
+
+use super::namespace::{Namespace, NsGuard};
+
+/// A synchronous facade over rtnetlink.
+///
+/// A new current-thread runtime and netlink socket are created per session.
+/// This is inexpensive for CLI operations and, more importantly, guarantees
+/// that the socket is bound to the namespace that is active when the session
+/// starts. Callers must not keep a session alive while changing namespaces.
+pub struct Netlink {
+    runtime: tokio::runtime::Runtime,
+    handle: Handle,
+    _guard: Option<NsGuard>,
+}
+
+impl Netlink {
+    pub fn root() -> Result<Self> {
+        Self::in_namespace(None)
+    }
+
+    pub fn in_namespace(namespace: Option<&Namespace>) -> Result<Self> {
+        let guard = match namespace {
+            Some(ns) => Some(ns.enter()?),
+            None => None,
+        };
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let handle = {
+            let _enter = runtime.enter();
+            let (connection, handle, _) = rtnetlink::new_connection()?;
+            tokio::spawn(connection);
+            handle
+        };
+
+        Ok(Self {
+            runtime,
+            handle,
+            _guard: guard,
+        })
+    }
+
+    fn block_on<F: Future>(&self, future: F) -> F::Output {
+        self.runtime.block_on(future)
+    }
+
+    fn handle(&self) -> Handle {
+        self.handle.clone()
+    }
+
+    pub fn link_index(&self, name: &str) -> Result<Option<u32>> {
+        let handle = self.handle();
+        self.block_on(async move {
+            let mut links = handle.link().get().match_name(name.to_string()).execute();
+            match links.try_next().await {
+                Ok(link) => Ok(link.map(|link| link.header.index)),
+                Err(rtnetlink::Error::NetlinkError(error))
+                    if error.code.is_some_and(|code| code.get() == -libc::ENODEV) =>
+                {
+                    Ok(None)
+                }
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+
+    pub fn require_link_index(&self, name: &str) -> Result<u32> {
+        self.link_index(name)?
+            .ok_or_else(|| crate::error::Error::Config(format!("interface '{name}' was not found")))
+    }
+
+    pub fn add_veth(&self, name: &str, peer: &str) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .link()
+                .add(LinkVeth::new(name, peer).build())
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn add_bridge(&self, name: &str) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .link()
+                .add(LinkBridge::new(name).build())
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn move_to_fd(&self, index: u32, fd: RawFd) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .link()
+                .change(LinkUnspec::new_with_index(index).setns_by_fd(fd).build())
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn set_up(&self, index: u32, up: bool) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            let builder = LinkUnspec::new_with_index(index);
+            let message = if up {
+                builder.up().build()
+            } else {
+                builder.down().build()
+            };
+            handle.link().change(message).execute().await?;
+            Ok(())
+        })
+    }
+
+    pub fn set_master(&self, index: u32, master: u32) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .link()
+                .change(LinkUnspec::new_with_index(index).controller(master).build())
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn set_mac(&self, index: u32, mac: [u8; 6]) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .link()
+                .change(
+                    LinkUnspec::new_with_index(index)
+                        .address(mac.to_vec())
+                        .build(),
+                )
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn set_mtu(&self, index: u32, mtu: u32) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .link()
+                .change(LinkUnspec::new_with_index(index).mtu(mtu).build())
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn add_address(&self, index: u32, address: IpAddr, prefix_len: u8) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .address()
+                .add(index, address, prefix_len)
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_link(&self, index: u32) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle.link().del(index).execute().await?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_link_by_name(&self, name: &str) -> Result<()> {
+        if let Some(index) = self.link_index(name)? {
+            self.delete_link(index)?;
+        }
+        Ok(())
+    }
+
+    /// Install (or replace) a root netem qdisc on an interface.
+    pub fn replace_netem(&self, index: u32, params: &LinkParams) -> Result<()> {
+        if params.is_empty() {
+            return Ok(());
+        }
+
+        let mut message = TcMessage::with_index(index as i32);
+        message.header.handle = TcHandle { major: 1, minor: 0 };
+        message.header.parent = TcHandle::ROOT;
+        message
+            .attributes
+            .push(TcAttribute::Kind("netem".to_string()));
+        // TCA_OPTIONS is a raw tc_netem_qopt followed by nested attributes.
+        // The generic TcAttribute::Options variant would wrap the whole buffer
+        // in a nested NLA, which the kernel does not expect for netem.
+        message.attributes.push(TcAttribute::Other(DefaultNla::new(
+            2,
+            super::tc::options(params),
+        )));
+
+        let mut request = NetlinkMessage::from(RouteNetlinkMessage::NewQueueDiscipline(message));
+        request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE;
+
+        let mut handle = self.handle();
+        self.block_on(async move {
+            let mut response = handle.request(request)?;
+            while let Some(message) = response.next().await {
+                if let NetlinkPayload::Error(error) = message.payload {
+                    return Err(crate::error::Error::Command(format!(
+                        "failed to configure netem: {error}"
+                    )));
+                }
+            }
+            Ok(())
+        })
+    }
+}

@@ -30,14 +30,9 @@ In **nanonet**, a **Host** is a dedicated Linux **Network Namespace (`netns`)**.
 * **Execution:** Processes can be executed specifically inside this namespace context natively using the `setns` system call.
 
 ### Switches
-A **Switch** acts as the central connecting hub for your hosts. Depending on your configuration, **nanonet** provisions one of two types of virtual switches:
+A **Switch** acts as the central connecting hub for your hosts. Nanonet provisions a native **Linux bridge** in the root namespace. The bridge performs normal Layer 2 learning and forwarding; each switch port is a veth interface named after the switch and its port number (for example `s1-eth1`).
 
-1. **Standard Mode (Linux Bridge):** By default, nodes are deployed as native Linux Bridges. These operate as traditional, unmanaged Layer 2 hardware switches, automatically learning MAC addresses and forwarding traffic locally.
-   
-2. **SDN Mode (Open vSwitch / OVS):** When an external **Software-Defined Networking (SDN)** controller is configured, **nanonet** provisions an **Open vSwitch (OVS)** instance instead of a standard bridge.
-   * **Data Plane Separation:** The OVS switch acts purely as the data plane, stripping away independent forwarding logic.
-   * **OpenFlow Protocol:** It exposes a native OpenFlow interface to communicate directly with your external SDN controller (e.g., via TCP port 6633 or 6653).
-   * **Centralized Control:** The external controller acts as the centralized brain, dynamically injecting forwarding rules (flow entries) into the OVS instance to manage network routing, slicing, or custom traffic engineering programmatically.
+**Open vSwitch / SDN:** OVS is parsed by the YAML loader but is not implemented yet. Deploying a topology with an `OpenvSwitch` node returns an explicit "unsupported feature" error. Native OVSDB/OpenFlow support is on the roadmap.
 
 ### Links (The Pipes & Emulation)
 To connect a Host to a Switch, **nanonet** provisions a local **Virtual Ethernet (`veth`) pair**.
@@ -47,6 +42,63 @@ To connect a Host to a Switch, **nanonet** provisions a local **Virtual Ethernet
   * **Latency & Jitter:** Injecting fixed or variable propagation delays (e.g., adding a 50ms ± 5ms delay to simulate a WAN).
   * **Packet Loss:** Simulating dropped packets by percentage to test protocol resilience.
   * **Corruption & Reordering:** Testing edge-case network degradation natively at wire speed.
+
+---
+
+## Build and usage
+
+```bash
+# Rust 1.85+ (edition 2024)
+cargo build --release
+
+# Deployment requires root (CAP_NET_ADMIN + CAP_SYS_ADMIN)
+sudo target/release/nanonet up examples/topology.yaml
+```
+
+`nanonet up` deploys the topology and opens a Mininet-style interactive shell:
+
+```text
+nanonet> nodes
+nanonet> net
+nanonet> h1 ping -c 3 10.0.0.2
+nanonet> pingall
+nanonet> link h1 s1 delay=50ms,loss=1
+nanonet> link h1 s1 down
+nanonet> link h1 s1 up
+nanonet> exit
+```
+
+Other commands:
+
+```bash
+nanonet validate examples/topology.yaml   # parse and validate, no kernel changes
+nanonet up topology.yaml --test pingall   # deploy, run a test, tear down
+nanonet up topology.yaml --no-repl        # deploy/teardown smoke test
+nanonet up topology.yaml --ipbase 10.42.0.0/16
+nanonet exec h1 -- ip addr                # from another terminal
+nanonet list                              # active and stale runs
+nanonet clean                             # remove resources left by a crash
+```
+
+Hosts without an `ip` are allocated automatically from `ipbase` (default
+`10.0.0.0/8`). Link parameters are applied on both endpoints with native
+netem: `bw` (Mbps), `delay`, `jitter`, `loss`, `corrupt` and `reorder`.
+
+All setup and teardown is done through `setns`/`mount` and rtnetlink. The
+only external programs used are the workload commands the user asks to run
+inside a host (for example `ping` or `iperf`), never `ip`, `tc` or `brctl`.
+
+### Current limitations
+
+- Linux bridges only; Open vSwitch is not implemented yet.
+- IPv4 automatic addressing; explicit IPv6 addresses are accepted, but
+  automatic IPv6 allocation is not implemented.
+- Each host command runs on demand; there is no persistent per-host shell,
+  so `cd` and shell variables do not survive between host commands.
+- `<host>` commands are interpreted by `/bin/sh -c`, matching Mininet's
+  command behavior inside the namespace.
+- Routers/default routes are not configured yet; hosts receive connected
+  routes from their address assignment.
 
 ---
 

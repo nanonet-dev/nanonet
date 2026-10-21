@@ -1,6 +1,11 @@
-# sudo nanonet up my_topology.yaml
+# sudo nanonet up examples/topology.yaml --test pingall
+#
+# Hosts are network namespaces, switches are Linux bridges and links are veth
+# pairs. Link parameters are applied natively with tc/netem.
 
-# topology.yaml
+name: example
+ipbase: 10.0.0.0/8
+
 nodes:
   - name: h1
     type: Host
@@ -15,22 +20,31 @@ nodes:
     ip: 10.0.0.3
     subnet_mask: 24
 
-  # A standard, isolated Linux Bridge (No controller, standard layer-2 learning)
   - name: s1
     type: Switch
     switch_type: LinuxBridge
-
-  # An Open vSwitch instance pointing to an external SDN Controller
   - name: s2
     type: Switch
-    switch_type: OpenvSwitch
-    controller: "tcp:127.0.0.1:6633"
+    switch_type: LinuxBridge
+
+  # Open vSwitch is parsed but not implemented yet. A deployment containing
+  # this node fails with a clear "unsupported feature" error.
+  #
+  # - name: s3
+  #   type: Switch
+  #   switch_type: OpenvSwitch
+  #   controller: "tcp:127.0.0.1:6633"
 
 links:
   - node_a: h1
     node_b: s1
+    bw: 10           # Mbps
+    delay: 2ms
+    jitter: 1ms
   - node_a: h2
     node_b: s2
-  # This link connects the two switches, making it a hybrid network!
+  - node_a: h3
+    node_b: s1
+  # This link connects the two switches.
   - node_a: s1
     node_b: s2

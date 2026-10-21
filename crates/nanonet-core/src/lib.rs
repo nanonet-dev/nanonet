@@ -1,16 +1,12 @@
-/*
- * nanonet-core/src/
- * ├── lib.rs               # Eexposes public modules
- * ├── topology.rs          # Topology blueprint (Hosts, Switches, Links)
- * └── runtime/             # The Linux execution layer (Directory/Module)
- *     ├── mod.rs           # Coordinates the runtime deployment
- *     ├── netlink.rs       # Shared netlink utilities (used by host, link, switch)
- *     ├── namespace.rs     # Low-level netns management (create, delete, enter)
- *     ├── host.rs          # Host abstraction: namespace + lo + lifecycle
- *     ├── switch.rs        # Linux Bridge / OVS controls
- *     ├── shell.rs         # Interactive REPL ("nanonet>")
- *     └── link.rs          # Veth pair creation and wiring
- */
-pub mod topology;
-pub mod runtime;
+//! nanonet-core: native Linux network emulation primitives.
+//!
+//! Hosts are persistent network namespaces, switches are Linux bridges and
+//! links are veth pairs. All topology deployment is performed through
+//! `setns`/`mount` and rtnetlink; no `ip`, `tc` or `brctl` subprocesses are
+//! used.
 pub mod config;
+pub mod error;
+pub mod runtime;
+pub mod topology;
+
+pub use error::{Error, Result};

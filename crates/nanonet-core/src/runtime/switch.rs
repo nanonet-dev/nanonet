@@ -1,48 +1,40 @@
+use crate::error::Result;
 
+use super::netlink::Netlink;
 
-pub trait Switch {
-    // Returns the name of the switch instance
-    fn name(&self) -> &str;
-
-    // Orchestrates the native creation of the switch
-    fn create(&self);
-
-    // Natively deletes the switch when tearing down the topology
-    fn delete(&self);
-}
-
+/// A Linux bridge acting as a layer-2 switch in the root network namespace.
+#[derive(Debug)]
 pub struct LinuxBridge {
-    pub name: String,
+    name: String,
+    ifindex: Option<u32>,
 }
 
-impl Switch for LinuxBridge {
-    fn name(&self) -> &str {
+impl LinuxBridge {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            ifindex: None,
+        }
+    }
+
+    pub fn name(&self) -> &str {
         &self.name
     }
 
-    fn create(&self) {
-        
+    pub fn ifindex(&self) -> Option<u32> {
+        self.ifindex
     }
 
-    fn delete(&self) {
-        
-    }
-}
-
-pub struct OvsSwitch {
-    pub name: String,
-}
-
-impl Switch for OvsSwitch {
-    fn name(&self) -> &str {
-        &self.name
+    pub fn create(&mut self) -> Result<()> {
+        let netlink = Netlink::root()?;
+        netlink.add_bridge(&self.name)?;
+        let index = netlink.require_link_index(&self.name)?;
+        netlink.set_up(index, true)?;
+        self.ifindex = Some(index);
+        Ok(())
     }
 
-    fn create(&self) {
-        
-    }
-
-    fn delete(&self) {
-        
+    pub fn delete(&self) -> Result<()> {
+        Netlink::root()?.delete_link_by_name(&self.name)
     }
 }

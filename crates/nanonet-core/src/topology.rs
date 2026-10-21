@@ -1,55 +1,139 @@
 use std::collections::HashSet;
-use crate::{config::{
-    HostConfig,
-    LinkConfig,
-    SwitchConfig,
-    SwitchType,
-}, runtime::Runtime};
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::Path;
+use std::time::Duration;
 
+use ipnet::Ipv4Net;
+use serde::Deserialize;
+
+use crate::config::{HostConfig, LinkConfig, LinkParams, SwitchConfig, SwitchType};
+use crate::error::{Error, Result};
+
+/// A declarative network topology.
+///
+/// The builder is intentionally infallible so it remains pleasant to chain.
+/// Errors are accumulated and reported by [`Topology::build`].
+#[derive(Clone, Debug)]
 pub struct Topology {
+    name: String,
     hosts: Vec<HostConfig>,
-    links: Vec<LinkConfig>,
     switches: Vec<SwitchConfig>,
-    // A helper set to quickly validate if a node name exists when adding links
+    links: Vec<LinkConfig>,
     node_names: HashSet<String>,
+    ipbase: Ipv4Net,
+    errors: Vec<String>,
+}
+
+impl Default for Topology {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Topology {
     pub fn new() -> Self {
         Self {
+            name: "topology".to_string(),
             hosts: Vec::new(),
-            links: Vec::new(),
             switches: Vec::new(),
+            links: Vec::new(),
             node_names: HashSet::new(),
-        }        
+            ipbase: "10.0.0.0/8".parse().expect("default ipbase is valid"),
+            errors: Vec::new(),
+        }
     }
 
-    pub fn add_host(mut self, name: &str, ip: &str, subnet_mask: u8) -> Self {
-        self.verify_node_name(name);
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
+    }
 
-        let new_host = HostConfig::new(name, ip, subnet_mask);
+    /// Set the IPv4 range used for hosts that do not have an explicit address.
+    pub fn with_ipbase(mut self, cidr: &str) -> Self {
+        match cidr.parse::<Ipv4Net>() {
+            Ok(net) => self.ipbase = net,
+            Err(e) => self.record_error(format!("invalid ipbase '{cidr}': {e}")),
+        }
+        self
+    }
 
-        self.hosts.push(new_host);
+    pub fn add_host(self, name: &str, ip: &str, subnet_mask: u8) -> Self {
+        let (ip, embedded_mask) = match ip.split_once('/') {
+            Some((ip, prefix)) => match prefix.parse::<u8>() {
+                Ok(prefix) => (ip, Some(prefix)),
+                Err(_) => {
+                    let mut this = self;
+                    this.record_error(format!("host '{name}' has invalid prefix '/{prefix}'"));
+                    return this;
+                }
+            },
+            None => (ip, None),
+        };
+        let parsed = match ip.parse::<IpAddr>() {
+            Ok(ip) => Some(ip),
+            Err(e) => {
+                let mut this = self;
+                this.record_error(format!("host '{name}' has invalid IP '{ip}': {e}"));
+                return this;
+            }
+        };
+        self.add_host_with_ip(name, parsed, embedded_mask.unwrap_or(subnet_mask))
+    }
 
+    /// Add a host without an explicit address. An address is allocated from
+    /// the topology's ipbase during [`Topology::build`].
+    pub fn add_host_auto(self, name: &str, subnet_mask: u8) -> Self {
+        self.add_host_with_ip(name, None, subnet_mask)
+    }
+
+    fn add_host_with_ip(mut self, name: &str, ip: Option<IpAddr>, subnet_mask: u8) -> Self {
+        if !self.claim_node_name(name) {
+            return self;
+        }
+        match ip {
+            Some(ip) => {
+                let max_mask = if ip.is_ipv4() { 32 } else { 128 };
+                if subnet_mask > max_mask {
+                    self.record_error(format!(
+                        "host '{name}' has subnet mask /{subnet_mask}, but {ip} supports at most /{max_mask}"
+                    ));
+                }
+            }
+            None if subnet_mask > 32 => {
+                self.record_error(format!(
+                    "host '{name}' has subnet mask /{subnet_mask}, but automatic addresses are IPv4 (max /32)"
+                ));
+            }
+            None => {}
+        }
+        self.hosts.push(HostConfig::new(name, ip, subnet_mask));
         self
     }
 
     pub fn add_switch(mut self, name: &str, switch_type: SwitchType) -> Self {
-        self.verify_node_name(name);
-
-        let new_switch = SwitchConfig::new(name, switch_type);
-
-        self.switches.push(new_switch);
-
+        if !self.claim_node_name(name) {
+            return self;
+        }
+        self.switches.push(SwitchConfig::new(name, switch_type));
         self
     }
 
-    pub fn connect(mut self, node1: &str, node2: &str) -> Self {
-        let new_link = LinkConfig::new(node1, node2);
+    pub fn connect(self, node_a: &str, node_b: &str) -> Self {
+        self.connect_with_params(node_a, node_b, LinkParams::default())
+    }
 
-        self.links.push(new_link);
-
+    pub fn connect_with_params(mut self, node_a: &str, node_b: &str, params: LinkParams) -> Self {
+        if node_a == node_b {
+            self.record_error(format!("cannot link node '{node_a}' to itself"));
+            return self;
+        }
+        self.links.push(LinkConfig::new(node_a, node_b, params));
         self
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn hosts(&self) -> &[HostConfig] {
@@ -64,15 +148,440 @@ impl Topology {
         &self.links
     }
 
-    pub fn run(self) {
-        let runtime = Runtime::new(self);
-        runtime.run();
+    pub fn ipbase(&self) -> Ipv4Net {
+        self.ipbase
     }
 
-    fn verify_node_name(&mut self, name: &str) {
-        if self.node_names.contains(name) {
-            panic!("Node name '{}' already exists in topology!", name);
+    /// Parse a YAML topology file.
+    pub fn from_yaml(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let contents = std::fs::read_to_string(path)?;
+        Self::from_yaml_str(&contents).map_err(|e| match e {
+            Error::Topology(msg) => Error::Topology(format!("{}: {msg}", path.display())),
+            other => other,
+        })
+    }
+
+    pub fn from_yaml_str(contents: &str) -> Result<Self> {
+        let deserializer = serde_yaml_ng::Deserializer::from_str(contents);
+        let file: FileTopology = serde_path_to_error::deserialize(deserializer)
+            .map_err(|e| Error::Topology(format!("{}: {}", e.path(), e.inner())))?;
+
+        let mut topo = Topology::new();
+        if let Some(name) = file.name {
+            topo = topo.with_name(&name);
         }
-        self.node_names.insert(name.to_string());
+        if let Some(ipbase) = file.ipbase {
+            topo = topo.with_ipbase(&ipbase);
+        }
+
+        for node in file.nodes {
+            let kind = node.node_type.unwrap_or_else(|| {
+                if node.switch_type.is_some() {
+                    "switch".to_string()
+                } else {
+                    "host".to_string()
+                }
+            });
+            if kind.eq_ignore_ascii_case("host") {
+                match node.ip {
+                    Some(ip) => {
+                        topo = topo.add_host(&node.name, &ip, node.subnet_mask.unwrap_or(8));
+                    }
+                    None => {
+                        topo = topo.add_host_auto(&node.name, node.subnet_mask.unwrap_or(8));
+                    }
+                }
+            } else if kind.eq_ignore_ascii_case("switch") {
+                let switch_type = match node
+                    .switch_type
+                    .as_deref()
+                    .unwrap_or("linux_bridge")
+                    .to_ascii_lowercase()
+                    .replace(['_', '-'], "")
+                    .as_str()
+                {
+                    "linuxbridge" | "bridge" => SwitchType::LinuxBridge,
+                    "openvswitch" | "ovs" => SwitchType::OpenvSwitch {
+                        controller: node.controller,
+                    },
+                    other => {
+                        topo.record_error(format!(
+                            "switch '{}' has unknown switch_type '{other}'",
+                            node.name
+                        ));
+                        SwitchType::LinuxBridge
+                    }
+                };
+                topo = topo.add_switch(&node.name, switch_type);
+            } else {
+                topo.record_error(format!(
+                    "node '{}' has unknown type '{}' (expected Host or Switch)",
+                    node.name, kind
+                ));
+            }
+        }
+
+        for link in file.links {
+            let params = match LinkParamsFile::into_params(
+                link.bandwidth,
+                link.delay,
+                link.jitter,
+                link.loss,
+                link.corrupt,
+                link.reorder,
+            ) {
+                Ok(params) => params,
+                Err(e) => {
+                    topo.record_error(format!("link {} <-> {}: {e}", link.node_a, link.node_b));
+                    continue;
+                }
+            };
+            topo = topo.connect_with_params(&link.node_a, &link.node_b, params);
+        }
+
+        Ok(topo)
+    }
+
+    /// Validate the topology, allocate missing addresses, and return an
+    /// immutable, deployable topology.
+    pub fn build(mut self) -> Result<Self> {
+        if !self.errors.is_empty() {
+            return Err(Error::Topology(self.errors.join("; ")));
+        }
+
+        if self.hosts.is_empty() {
+            return Err(Error::Topology("topology has no hosts".to_string()));
+        }
+
+        for switch in &self.switches {
+            if switch.name().len() > 15 {
+                return Err(Error::Topology(format!(
+                    "switch name '{}' is longer than the 15-character interface limit",
+                    switch.name()
+                )));
+            }
+        }
+
+        for link in &self.links {
+            for node in [link.node_a(), link.node_b()] {
+                if !self.node_names.contains(node) {
+                    return Err(Error::Topology(format!(
+                        "link references unknown node '{node}'"
+                    )));
+                }
+            }
+        }
+
+        self.assign_missing_ips()?;
+
+        let mut seen = HashSet::new();
+        for host in &self.hosts {
+            if let Some(ip) = host.ip()
+                && !seen.insert(ip)
+            {
+                return Err(Error::Topology(format!(
+                    "duplicate IP address {ip} (used by host '{}')",
+                    host.name()
+                )));
+            }
+        }
+
+        Ok(self)
+    }
+
+    fn assign_missing_ips(&mut self) -> Result<()> {
+        let mut used: HashSet<IpAddr> = self.hosts.iter().filter_map(HostConfig::ip).collect();
+        let base = u32::from(self.ipbase.network());
+        let prefix = self.ipbase.prefix_len();
+        let host_bits = 32u32.saturating_sub(prefix as u32);
+        let max_offset = if host_bits >= 31 {
+            u32::MAX as u64
+        } else {
+            (1u64 << host_bits) - 1
+        };
+
+        let mut offset = 1u64;
+        for host in &mut self.hosts {
+            if host.ip().is_some() {
+                continue;
+            }
+            let mut candidate = None;
+            while offset < max_offset {
+                let ip = Ipv4Addr::from(base.wrapping_add(offset as u32));
+                offset += 1;
+                if used.contains(&IpAddr::V4(ip)) {
+                    continue;
+                }
+                candidate = Some(ip);
+                break;
+            }
+            let Some(ip) = candidate else {
+                return Err(Error::Topology(format!(
+                    "ipbase {} does not contain enough addresses for all hosts",
+                    self.ipbase
+                )));
+            };
+            used.insert(IpAddr::V4(ip));
+            host.set_ip(IpAddr::V4(ip));
+        }
+        Ok(())
+    }
+
+    fn claim_node_name(&mut self, name: &str) -> bool {
+        if !valid_node_name(name) {
+            self.record_error(format!(
+                "invalid node name '{name}' (use letters, digits, '.', '_' or '-')"
+            ));
+            return false;
+        }
+        if !self.node_names.insert(name.to_string()) {
+            self.record_error(format!("node name '{name}' already exists in topology"));
+            return false;
+        }
+        true
+    }
+
+    fn record_error(&mut self, message: impl Into<String>) {
+        self.errors.push(message.into());
+    }
+}
+
+fn valid_node_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+#[derive(Debug, Deserialize)]
+struct FileTopology {
+    name: Option<String>,
+    ipbase: Option<String>,
+    nodes: Vec<FileNode>,
+    #[serde(default)]
+    links: Vec<FileLink>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileNode {
+    name: String,
+    #[serde(rename = "type")]
+    node_type: Option<String>,
+    ip: Option<String>,
+    subnet_mask: Option<u8>,
+    switch_type: Option<String>,
+    controller: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileLink {
+    #[serde(alias = "a")]
+    node_a: String,
+    #[serde(alias = "b")]
+    node_b: String,
+    #[serde(alias = "bw")]
+    bandwidth: Option<f64>,
+    delay: Option<String>,
+    jitter: Option<String>,
+    loss: Option<f64>,
+    corrupt: Option<f64>,
+    reorder: Option<f64>,
+}
+
+struct LinkParamsFile;
+
+impl LinkParamsFile {
+    fn into_params(
+        bandwidth: Option<f64>,
+        delay: Option<String>,
+        jitter: Option<String>,
+        loss: Option<f64>,
+        corrupt: Option<f64>,
+        reorder: Option<f64>,
+    ) -> Result<LinkParams> {
+        let bandwidth_kbps = match bandwidth {
+            Some(bw) if !bw.is_finite() || bw <= 0.0 => {
+                return Err(Error::Topology(
+                    "bandwidth must be a finite number greater than zero".into(),
+                ));
+            }
+            Some(bw) => Some((bw * 1000.0).round() as u64),
+            None => None,
+        };
+        let delay = delay.map(|d| parse_duration(&d)).transpose()?;
+        let jitter = jitter.map(|d| parse_duration(&d)).transpose()?;
+        for (name, value) in [("loss", loss), ("corrupt", corrupt), ("reorder", reorder)] {
+            if let Some(value) = value
+                && !(0.0..=100.0).contains(&value)
+            {
+                return Err(Error::Topology(format!(
+                    "{name} must be between 0 and 100 percent"
+                )));
+            }
+        }
+        if jitter.is_some() && delay.is_none() {
+            return Err(Error::Topology("jitter requires delay".into()));
+        }
+        Ok(LinkParams {
+            bandwidth_kbps,
+            delay,
+            jitter,
+            loss,
+            corrupt,
+            reorder,
+        })
+    }
+}
+
+/// Parse durations such as `5ms`, `250us`, `1.5s`, or a bare number of
+/// milliseconds.
+pub fn parse_duration(value: &str) -> Result<Duration> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(Error::Topology("empty duration".into()));
+    }
+    let (number, unit) = value.split_at(
+        value
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(value.len()),
+    );
+    let number: f64 = number
+        .parse()
+        .map_err(|_| Error::Topology(format!("invalid duration '{value}'")))?;
+    if !number.is_finite() || number < 0.0 {
+        return Err(Error::Topology(format!("invalid duration '{value}'")));
+    }
+    let seconds = match unit.trim() {
+        "" | "ms" => number / 1000.0,
+        "us" | "µs" => number / 1_000_000.0,
+        "ns" => number / 1_000_000_000.0,
+        "s" | "sec" => number,
+        other => {
+            return Err(Error::Topology(format!(
+                "invalid duration unit '{other}' (use us, ms, s)"
+            )));
+        }
+    };
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+impl fmt::Display for HostConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.ip() {
+            Some(ip) => write!(f, "{} {ip}/{}", self.name(), self.subnet_mask()),
+            None => write!(f, "{} (no address)", self.name()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const YAML: &str = r#"
+name: demo
+ipbase: 10.1.0.0/16
+nodes:
+  - name: h1
+    type: Host
+    ip: 10.1.0.1
+    subnet_mask: 16
+  - name: h2
+    type: host
+    subnet_mask: 24
+  - name: s1
+    type: Switch
+    switch_type: LinuxBridge
+links:
+  - node_a: h1
+    node_b: s1
+    bw: 10
+    delay: 5ms
+    loss: 1
+  - node_a: h2
+    node_b: s1
+"#;
+
+    #[test]
+    fn parses_yaml_and_allocates_ip() {
+        let topo = Topology::from_yaml_str(YAML).unwrap().build().unwrap();
+        assert_eq!(topo.name(), "demo");
+        assert_eq!(topo.hosts().len(), 2);
+        assert_eq!(topo.switches().len(), 1);
+        assert_eq!(topo.links().len(), 2);
+        assert_eq!(
+            topo.hosts()[1].ip(),
+            Some("10.1.0.2".parse().unwrap()),
+            "10.1.0.1 is taken, so allocation should skip it"
+        );
+        let params = topo.links()[0].params();
+        assert_eq!(params.bandwidth_kbps, Some(10_000));
+        assert_eq!(params.delay, Some(Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn builder_reports_unknown_link_node() {
+        let err = Topology::new()
+            .add_host("h1", "10.0.0.1", 24)
+            .connect("h1", "missing")
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown node 'missing'"), "{err}");
+    }
+
+    #[test]
+    fn builder_reports_bad_ip_without_panicking() {
+        let err = Topology::new()
+            .add_host("h1", "not-an-ip", 24)
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid IP"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_ip_is_rejected() {
+        let err = Topology::new()
+            .add_host("h1", "10.0.0.1", 24)
+            .add_host("h2", "10.0.0.1", 24)
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate IP"), "{err}");
+    }
+
+    #[test]
+    fn cidr_address_overrides_subnet_mask_argument() {
+        let topo = Topology::new()
+            .add_host("h1", "192.0.2.10/30", 8)
+            .build()
+            .unwrap();
+        let host = &topo.hosts()[0];
+        assert_eq!(host.ip(), Some("192.0.2.10".parse().unwrap()));
+        assert_eq!(host.subnet_mask(), 30);
+    }
+
+    #[test]
+    fn switch_names_must_fit_interface_limit() {
+        let err = Topology::new()
+            .add_host("h1", "10.0.0.1", 24)
+            .add_switch("a-very-long-switch-name", SwitchType::LinuxBridge)
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("15-character"), "{err}");
+    }
+
+    #[test]
+    fn duration_parser_accepts_common_units() {
+        assert_eq!(parse_duration("5ms").unwrap(), Duration::from_millis(5));
+        assert_eq!(parse_duration("1s").unwrap(), Duration::from_secs(1));
+        assert_eq!(parse_duration("250us").unwrap(), Duration::from_micros(250));
+        assert_eq!(parse_duration("2").unwrap(), Duration::from_millis(2));
     }
 }

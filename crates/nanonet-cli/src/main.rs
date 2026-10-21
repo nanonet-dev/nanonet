@@ -1,3 +1,273 @@
-fn main() {
-    println!("Hello, world!");
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use nanonet::config::SwitchType;
+use nanonet::runtime::{Runtime, state};
+use nanonet::topology::Topology;
+use tracing_subscriber::EnvFilter;
+
+mod repl;
+
+#[derive(Parser)]
+#[command(
+    name = "nanonet",
+    version,
+    about = "Native Rust network emulator with a Mininet-style CLI"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Deploy a topology from a YAML file and open the interactive shell.
+    Up(UpArgs),
+    /// Parse and validate a topology without touching the kernel.
+    Validate {
+        /// YAML topology file.
+        topology: PathBuf,
+    },
+    /// List running or leftover nanonet topologies.
+    List,
+    /// Remove namespaces and bridges left behind by crashed runs.
+    Clean {
+        /// Clean resources even if their owning process is still alive.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run a command inside an already-deployed host namespace.
+    Exec {
+        /// Host name, e.g. h1.
+        host: String,
+        /// Command and arguments (use `--` before command options).
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Parser)]
+struct UpArgs {
+    /// YAML topology file.
+    topology: PathBuf,
+
+    /// Run a test after deployment instead of opening the shell.
+    #[arg(long, value_enum)]
+    test: Option<TestKind>,
+
+    /// Deploy and immediately tear down (useful for smoke tests).
+    #[arg(long)]
+    no_repl: bool,
+
+    /// Override the topology name.
+    #[arg(long)]
+    name: Option<String>,
+
+    /// Override the IPv4 range used for automatic addressing.
+    #[arg(long)]
+    ipbase: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum TestKind {
+    Pingall,
+}
+
+fn main() -> ExitCode {
+    init_tracing();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("nanonet: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> nanonet::Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Some(Command::Up(args)) => command_up(args),
+        Some(Command::Validate { topology }) => command_validate(&topology),
+        Some(Command::List) => command_list(),
+        Some(Command::Clean { force }) => command_clean(force),
+        Some(Command::Exec { host, command }) => command_exec(&host, &command),
+        None => {
+            use clap::CommandFactory;
+            Cli::command().print_help()?;
+            println!();
+            Ok(())
+        }
+    }
+}
+
+fn command_up(args: UpArgs) -> nanonet::Result<()> {
+    let mut topology = Topology::from_yaml(&args.topology)?;
+    if let Some(name) = args.name {
+        topology = topology.with_name(&name);
+    }
+    if let Some(ipbase) = args.ipbase {
+        topology = topology.with_ipbase(&ipbase);
+    }
+    let topology = topology.build()?;
+    print_topology(&topology);
+
+    let runtime = Runtime::deploy(topology)?;
+    println!(
+        "*** deployed {} host(s), {} bridge(s), {} link(s)",
+        runtime.hosts().len(),
+        runtime.bridges().len(),
+        runtime.links().len()
+    );
+
+    if let Some(test) = args.test {
+        return run_test(&runtime, test);
+    }
+
+    if args.no_repl {
+        println!("*** tearing down (--no-repl)");
+        return Ok(());
+    }
+
+    repl::run(&runtime)
+}
+
+fn run_test(runtime: &Runtime, test: TestKind) -> nanonet::Result<()> {
+    match test {
+        TestKind::Pingall => {
+            println!("*** Ping: testing all host pairs");
+            let summary = runtime.ping_all(2);
+            for failure in &summary.failures {
+                println!("*** FAILED: {failure}");
+            }
+            println!("*** Results: {}/{} passed", summary.passed, summary.total);
+            if !summary.success() {
+                return Err(nanonet::Error::Command(format!(
+                    "pingall failed: {}/{} passed",
+                    summary.passed, summary.total
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn command_validate(path: &PathBuf) -> nanonet::Result<()> {
+    let topology = Topology::from_yaml(path)?.build()?;
+    print_topology(&topology);
+    println!("*** topology is valid");
+    Ok(())
+}
+
+fn command_list() -> nanonet::Result<()> {
+    let states = state::list()?;
+    if states.is_empty() {
+        println!("No nanonet topologies found.");
+        return Ok(());
+    }
+    println!("{:<20} {:<8} {:<8} HOSTS", "NAME", "PID", "STATUS");
+    for entry in states {
+        let status = if state::pid_alive(entry.state.pid) {
+            "running"
+        } else {
+            "stale"
+        };
+        println!(
+            "{:<20} {:<8} {:<8} {}",
+            entry.state.name,
+            entry.state.pid,
+            status,
+            entry.state.hosts.join(", ")
+        );
+    }
+    Ok(())
+}
+
+fn command_clean(force: bool) -> nanonet::Result<()> {
+    let states = state::list()?;
+    if states.is_empty() {
+        println!("Nothing to clean.");
+        return Ok(());
+    }
+
+    let mut failures = 0;
+    for entry in states {
+        if state::pid_alive(entry.state.pid) && !force {
+            println!(
+                "skipping '{}' (pid {} is still running; use --force to remove it)",
+                entry.state.name, entry.state.pid
+            );
+            continue;
+        }
+        let errors = state::cleanup(&entry.state);
+        for error in &errors {
+            eprintln!("nanonet: clean '{}': {error}", entry.state.name);
+            failures += 1;
+        }
+        if let Err(e) = state::remove(&entry.path) {
+            eprintln!("nanonet: cannot remove {}: {e}", entry.path.display());
+            failures += 1;
+        } else {
+            println!("cleaned '{}'", entry.state.name);
+        }
+    }
+
+    if failures > 0 {
+        return Err(nanonet::Error::Command(format!(
+            "cleanup completed with {failures} error(s)"
+        )));
+    }
+    Ok(())
+}
+
+fn command_exec(host: &str, command: &[String]) -> nanonet::Result<()> {
+    let namespace = nanonet::runtime::Namespace::new(host);
+    if !namespace.exists() {
+        return Err(nanonet::Error::Command(format!(
+            "host namespace '{host}' is not deployed"
+        )));
+    }
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| nanonet::Error::Command("missing command".into()))?;
+    let status = nanonet::runtime::exec::run(&namespace, program, args)?;
+    if !status.success() {
+        return Err(nanonet::Error::Command(format!(
+            "command in '{host}' exited with {status}"
+        )));
+    }
+    Ok(())
+}
+
+fn print_topology(topology: &Topology) {
+    println!(
+        "*** topology '{}': {} host(s), {} switch(es), {} link(s)",
+        topology.name(),
+        topology.hosts().len(),
+        topology.switches().len(),
+        topology.links().len()
+    );
+    for host in topology.hosts() {
+        println!("    host   {host}");
+    }
+    for switch in topology.switches() {
+        let kind = match switch.switch_type() {
+            SwitchType::LinuxBridge => "linux_bridge",
+            SwitchType::OpenvSwitch { .. } => "openvswitch (unsupported)",
+        };
+        println!("    switch {} ({kind})", switch.name());
+    }
+    for link in topology.links() {
+        println!("    link   {} <-> {}", link.node_a(), link.node_b());
+    }
+}
+
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .without_time()
+        .try_init();
 }

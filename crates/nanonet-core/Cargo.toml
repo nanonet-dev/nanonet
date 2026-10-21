@@ -10,4 +10,15 @@ readme = "../../README.md"
 keywords = ["network", "emulation"]
 
 [dependencies]
-nix = { version = "0.31.3", features = ["sched", "mount"]}
+futures-util = "0.3"
+ipnet = "2"
+libc = "0.2"
+nix = { version = "0.31.3", features = ["sched", "mount", "process", "user"] }
+rtnetlink = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+serde_yaml_ng = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util"] }
+tracing = "0.1"
