@@ -28,7 +28,7 @@ fn temp_root() -> PathBuf {
 }
 
 fn small_topology(name: &str) -> Topology {
-    Topology::new()
+    let mut topology = Topology::new()
         .with_name(name)
         .add_host("t1h1", "10.55.0.1", 24)
         .add_host("t1h2", "10.55.0.2", 24)
@@ -41,7 +41,11 @@ fn small_topology(name: &str) -> Topology {
                 ..LinkParams::default()
             },
         )
-        .connect("t1h2", "t1s1")
+        .connect("t1h2", "t1s1");
+    topology.set_host_gateway("t1h1", "10.55.0.254".parse().unwrap());
+    topology
+        .with_static_arp(true)
+        .with_mac_policy(nanonet::config::MacPolicy::Sequential)
         .build()
         .unwrap()
 }
@@ -88,6 +92,28 @@ fn teardown_kills_processes_running_inside_namespaces() {
         !nanonet::runtime::state::pid_alive(pid),
         "background process {pid} survived teardown"
     );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
+fn sequential_macs_static_arp_and_gateway_are_configured() {
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let runtime = Runtime::deploy(small_topology("addr-config-test")).unwrap();
+    let h1 = runtime.host("t1h1").unwrap();
+    assert_eq!(h1.mac(), Some([0, 0, 0, 0, 0, 1]));
+    let output = h1.output_shell("ip -o neigh show").unwrap();
+    let neigh = String::from_utf8_lossy(&output.stdout);
+    assert!(neigh.contains("10.55.0.2"), "{neigh}");
+    assert!(neigh.contains("PERMANENT"), "{neigh}");
+    let output = h1.output_shell("ip route show default").unwrap();
+    let routes = String::from_utf8_lossy(&output.stdout);
+    assert!(routes.contains("via 10.55.0.254"), "{routes}");
+    drop(runtime);
     let _ = fs::remove_dir_all(root);
 }
 

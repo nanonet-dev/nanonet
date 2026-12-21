@@ -1,17 +1,57 @@
-use std::path::Path;
-use std::process::Command;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
 use nanonet::runtime::Runtime;
-use nanonet::topology::parse_duration;
+use nanonet::topology::parse_link_params;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 
 const HISTORY_FILE: &str = ".nanonet_history";
 
-pub fn run(runtime: &Runtime, shutdown: &AtomicBool) -> Result<()> {
+struct SentCommand {
+    child: Child,
+    output: PathBuf,
+    offset: u64,
+    exited: Option<ExitStatus>,
+}
+
+struct ShellState {
+    timing: bool,
+    echo: bool,
+    sent: HashMap<String, SentCommand>,
+    counter: u64,
+}
+
+impl ShellState {
+    fn new(noecho: bool) -> Self {
+        Self {
+            timing: false,
+            echo: !noecho,
+            sent: HashMap::new(),
+            counter: 0,
+        }
+    }
+
+    fn cleanup(&mut self) {
+        for (_, command) in self.sent.drain() {
+            if command.exited.is_none() {
+                let mut child = command.child;
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = fs::remove_file(&command.output);
+        }
+    }
+}
+
+pub fn run(runtime: &Runtime, shutdown: &AtomicBool, noecho: bool) -> Result<()> {
     let mut editor = DefaultEditor::new()
         .map_err(|e| Error::Command(format!("cannot initialize line editor: {e}")))?;
 
@@ -20,6 +60,7 @@ pub fn run(runtime: &Runtime, shutdown: &AtomicBool) -> Result<()> {
         let _ = editor.load_history(path);
     }
 
+    let mut state = ShellState::new(noecho);
     println!("*** Nanonet interactive shell. Type 'help' for commands.");
     let result = loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -33,8 +74,13 @@ pub fn run(runtime: &Runtime, shutdown: &AtomicBool) -> Result<()> {
                     continue;
                 }
                 let _ = editor.add_history_entry(line);
-                match execute(runtime, line, 0) {
-                    Ok(Control::Continue) => {}
+                let started = Instant::now();
+                match execute(runtime, line, 0, &mut state) {
+                    Ok(Control::Continue) => {
+                        if state.timing {
+                            println!("*** elapsed: {:.3}s", started.elapsed().as_secs_f64());
+                        }
+                    }
                     Ok(Control::Exit) => break Ok(()),
                     Err(e) => println!("*** {e}"),
                 }
@@ -55,6 +101,7 @@ pub fn run(runtime: &Runtime, shutdown: &AtomicBool) -> Result<()> {
         }
     };
 
+    state.cleanup();
     if let Some(path) = &history {
         let _ = editor.save_history(path);
     }
@@ -66,7 +113,7 @@ enum Control {
     Exit,
 }
 
-fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
+fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) -> Result<Control> {
     if depth > 16 {
         return Err(Error::Command("source nesting is too deep".into()));
     }
@@ -107,6 +154,14 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
             print_ports(runtime);
             Ok(Control::Continue)
         }
+        "dumpNodeConnections" => {
+            print_node_connections(runtime);
+            Ok(Control::Continue)
+        }
+        "dumpPorts" => {
+            print_ports(runtime);
+            Ok(Control::Continue)
+        }
         "pingall" => {
             let timeout = parse_timeout(rest)?;
             println!("*** Ping: testing all host pairs");
@@ -115,6 +170,26 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
                 println!("*** FAILED: {failure}");
             }
             println!("*** Results: {}/{} passed", summary.passed, summary.total);
+            Ok(Control::Continue)
+        }
+        "pingallfull" => {
+            let timeout = parse_timeout(rest)?;
+            println!("*** Ping: testing all host pairs (full)");
+            let mut passed = 0;
+            let mut total = 0;
+            for source in runtime.hosts() {
+                for target in runtime.hosts() {
+                    total += 1;
+                    match runtime.ping_pair(source.name(), target.name(), timeout) {
+                        Ok(true) => passed += 1,
+                        Ok(false) => println!("*** FAILED: {} -> {}", source.name(), target.name()),
+                        Err(e) => {
+                            println!("*** FAILED: {} -> {} ({e})", source.name(), target.name())
+                        }
+                    }
+                }
+            }
+            println!("*** Results: {passed}/{total} passed");
             Ok(Control::Continue)
         }
         "pingpair" => {
@@ -126,6 +201,37 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
                 Ok(true) => println!("*** {} <-> {}: OK", parts[0], parts[1]),
                 Ok(false) => println!("*** {} <-> {}: FAILED", parts[0], parts[1]),
                 Err(e) => println!("*** {} <-> {}: {e}", parts[0], parts[1]),
+            }
+            Ok(Control::Continue)
+        }
+        "iperf" | "iperfudp" => {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if parts.len() < 2 || parts.len() > 3 {
+                return Err(Error::Command(
+                    "usage: iperf <host1> <host2> [seconds]".into(),
+                ));
+            }
+            let seconds = if parts.len() == 3 {
+                parts[2]
+                    .parse()
+                    .map_err(|_| Error::Command("seconds must be an integer".into()))?
+            } else {
+                2
+            };
+            let result = if command == "iperf" {
+                runtime.iperf_pair(parts[0], parts[1], seconds)?
+            } else {
+                runtime.iperf_udp_pair(parts[0], parts[1], seconds)?
+            };
+            match result.mbps {
+                Some(mbps) => println!(
+                    "*** iperf: {} -> {}: {mbps:.2} Mbits/sec",
+                    result.source, result.target
+                ),
+                None => println!(
+                    "*** iperf: {} -> {}: completed",
+                    result.source, result.target
+                ),
             }
             Ok(Control::Continue)
         }
@@ -151,7 +257,8 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
                     parts[0], parts[1], count
                 );
             } else {
-                let params = parse_link_params(&argument)?;
+                let params =
+                    parse_link_params(&argument).map_err(|e| Error::Command(e.to_string()))?;
                 let count = runtime.set_link_params(parts[0], parts[1], &params)?;
                 println!(
                     "*** link {} <-> {} reconfigured ({} link(s))",
@@ -174,16 +281,92 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
             if rest.is_empty() {
                 return Err(Error::Command("usage: source <file>".into()));
             }
-            let contents = std::fs::read_to_string(rest)?;
+            let contents = fs::read_to_string(rest)?;
             for source_line in contents.lines() {
                 let source_line = source_line.trim();
                 if source_line.is_empty() || source_line.starts_with('#') {
                     continue;
                 }
-                if let Control::Exit = execute(runtime, source_line, depth + 1)? {
+                if state.echo {
+                    println!("nanonet> {source_line}");
+                }
+                if let Control::Exit = execute(runtime, source_line, depth + 1, state)? {
                     return Ok(Control::Exit);
                 }
             }
+            Ok(Control::Continue)
+        }
+        "sendCmd" => {
+            let (host_name, host_command) = match rest.split_once(char::is_whitespace) {
+                Some((host, command)) => (host, command.trim()),
+                None => {
+                    return Err(Error::Command("usage: sendCmd <host> <command...>".into()));
+                }
+            };
+            if host_command.is_empty() {
+                return Err(Error::Command("usage: sendCmd <host> <command...>".into()));
+            }
+            let host = runtime
+                .host(host_name)
+                .ok_or_else(|| Error::Command(format!("unknown host '{host_name}'")))?;
+            if state
+                .sent
+                .get(host_name)
+                .is_some_and(|command| command.exited.is_none())
+            {
+                return Err(Error::Command(format!(
+                    "a command is already running on '{host_name}'; use pollOutput or wait"
+                )));
+            }
+            state.counter += 1;
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            let output = std::env::temp_dir().join(format!(
+                "nanonet-cmd-{}-{}-{nanos}.out",
+                std::process::id(),
+                state.counter
+            ));
+            let child = host.spawn_shell_to_file(host_command, &output)?;
+            state.sent.insert(
+                host_name.to_string(),
+                SentCommand {
+                    child,
+                    output,
+                    offset: 0,
+                    exited: None,
+                },
+            );
+            println!("*** running '{host_command}' in {host_name}");
+            Ok(Control::Continue)
+        }
+        "pollOutput" => {
+            let host_name = rest.split_whitespace().next().unwrap_or("");
+            if host_name.is_empty() {
+                return Err(Error::Command("usage: pollOutput <host>".into()));
+            }
+            poll_output(host_name, state)?;
+            Ok(Control::Continue)
+        }
+        "wait" => {
+            wait_commands(state)?;
+            Ok(Control::Continue)
+        }
+        "time" => {
+            state.timing = !state.timing;
+            println!(
+                "*** command timing {}",
+                if state.timing { "enabled" } else { "disabled" }
+            );
+            Ok(Control::Continue)
+        }
+        "noecho" => {
+            state.echo = !state.echo;
+            println!(
+                "*** command echo {}",
+                if state.echo { "enabled" } else { "disabled" }
+            );
             Ok(Control::Continue)
         }
         _ => {
@@ -211,56 +394,66 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
     }
 }
 
-fn parse_link_params(spec: &str) -> Result<LinkParams> {
-    let mut params = LinkParams::default();
-    for item in spec.split(',') {
-        let (key, value) = item.split_once('=').ok_or_else(|| {
-            Error::Command(format!(
-                "invalid link parameter '{item}' (expected key=value)"
-            ))
-        })?;
-        match key {
-            "bw" | "bandwidth" => {
-                let mbps: f64 = value
-                    .parse()
-                    .map_err(|_| Error::Command(format!("invalid bandwidth '{value}'")))?;
-                if mbps <= 0.0 {
-                    return Err(Error::Command("bandwidth must be greater than zero".into()));
-                }
-                params.bandwidth_kbps = Some((mbps * 1000.0).round() as u64);
-            }
-            "delay" => {
-                params.delay =
-                    Some(parse_duration(value).map_err(|e| Error::Command(e.to_string()))?)
-            }
-            "jitter" => {
-                params.jitter =
-                    Some(parse_duration(value).map_err(|e| Error::Command(e.to_string()))?)
-            }
-            "loss" => params.loss = Some(parse_percent(value, "loss")?),
-            "corrupt" => params.corrupt = Some(parse_percent(value, "corrupt")?),
-            "reorder" => params.reorder = Some(parse_percent(value, "reorder")?),
-            other => {
-                return Err(Error::Command(format!(
-                    "unknown link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder)"
-                )));
-            }
+fn read_output(command: &mut SentCommand) -> String {
+    let mut text = String::new();
+    if let Ok(mut file) = File::open(&command.output) {
+        let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        if len > command.offset {
+            let _ = file.seek(SeekFrom::Start(command.offset));
+            let mut buffer = Vec::new();
+            let _ = file.read_to_end(&mut buffer);
+            command.offset = len;
+            text = String::from_utf8_lossy(&buffer).to_string();
         }
     }
-    Ok(params)
+    text
 }
 
-fn parse_percent(value: &str, name: &str) -> Result<f64> {
-    let value = value.trim_end_matches('%');
-    let percent: f64 = value
-        .parse()
-        .map_err(|_| Error::Command(format!("invalid {name} percentage '{value}'")))?;
-    if !(0.0..=100.0).contains(&percent) {
+fn poll_output(host_name: &str, state: &mut ShellState) -> Result<()> {
+    let Some(command) = state.sent.get_mut(host_name) else {
         return Err(Error::Command(format!(
-            "{name} must be between 0 and 100 percent"
+            "no background command for '{host_name}'"
         )));
+    };
+    let output = read_output(command);
+    if !output.is_empty() {
+        print!("{output}");
+        if !output.ends_with('\n') {
+            println!();
+        }
     }
-    Ok(percent)
+    if command.exited.is_none()
+        && let Ok(Some(status)) = command.child.try_wait()
+    {
+        command.exited = Some(status);
+        println!("*** {host_name}: exited with {status}");
+    }
+    Ok(())
+}
+
+fn wait_commands(state: &mut ShellState) -> Result<()> {
+    let hosts: Vec<String> = state.sent.keys().cloned().collect();
+    for host_name in hosts {
+        let Some(command) = state.sent.get_mut(&host_name) else {
+            continue;
+        };
+        if command.exited.is_none() {
+            let status = command.child.wait()?;
+            command.exited = Some(status);
+        }
+        let output = read_output(command);
+        if !output.is_empty() {
+            print!("{output}");
+            if !output.ends_with('\n') {
+                println!();
+            }
+        }
+        let status = command.exited;
+        if let Some(status) = status {
+            println!("*** {host_name}: exited with {status}");
+        }
+    }
+    Ok(())
 }
 
 fn parse_timeout(rest: &str) -> Result<u32> {
@@ -286,15 +479,24 @@ fn print_help() {
     println!("  links                     list links");
     println!("  intfs                     list interfaces");
     println!("  ports                     list switch ports");
+    println!("  dumpNodeConnections       show node-to-node connections");
     println!("  <host> <command...>       run a command inside a host namespace");
+    println!("  sendCmd <host> <cmd...>   start a command in the background");
+    println!("  pollOutput <host>         show new output from a background command");
+    println!("  wait                      wait for background commands to finish");
     println!("  pingall [timeout]         ping every pair of hosts");
+    println!("  pingallfull [timeout]     ping every ordered pair of hosts");
     println!("  pingpair <h1> <h2>        ping one pair of hosts");
+    println!("  iperf <h1> <h2> [secs]    TCP throughput test");
+    println!("  iperfudp <h1> <h2> [secs] UDP throughput test");
     println!("  link <n1> <n2> up|down    enable or disable a link");
     println!("  link <n1> <n2> bw=10,delay=5ms,loss=1");
     println!("                            replace link traffic shaping");
     println!("  link <n1> <n2> clear      remove link traffic shaping");
     println!("  sh <command...>           run a command in the root namespace");
     println!("  source <file>             execute commands from a file");
+    println!("  time                      toggle command timing");
+    println!("  noecho                    toggle command echo for sourced files");
     println!("  help                      show this help");
     println!("  exit | quit               tear down the topology and exit");
 }
@@ -322,13 +524,26 @@ fn print_net(runtime: &Runtime) {
             Some(ip) => format!("{ip}/{}", host.subnet_mask()),
             None => "-".to_string(),
         };
+        let ipv6 = host
+            .ipv6()
+            .map(|ip| format!(" {ip}/{}", host.subnet_mask6()))
+            .unwrap_or_default();
+        let gateway = host
+            .gateway()
+            .map(|gateway| format!(" gw {gateway}"))
+            .unwrap_or_default();
         let interfaces = host
             .interfaces()
             .iter()
             .map(|i| i.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        println!("{:<10} {:<20} {}", host.name(), ip, interfaces);
+        println!(
+            "{:<10} {:<20}{ipv6}{gateway} {}",
+            host.name(),
+            ip,
+            interfaces
+        );
     }
 }
 
@@ -375,5 +590,14 @@ fn print_ports(runtime: &Runtime) {
             ports.push(format!("{port}:{iface}"));
         }
         println!("{:<10} {}", switch.name(), ports.join(" "));
+    }
+}
+
+fn print_node_connections(runtime: &Runtime) {
+    for link in runtime.links() {
+        println!(
+            "{}:{} <-> {}:{}",
+            link.node_a, link.iface_a, link.node_b, link.iface_b
+        );
     }
 }

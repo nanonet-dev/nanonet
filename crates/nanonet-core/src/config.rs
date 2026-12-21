@@ -1,6 +1,16 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
+/// MAC address allocation policy for deployed interfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MacPolicy {
+    /// Deterministic hash of node name and port (the original nanonet scheme).
+    #[default]
+    Hashed,
+    /// Sequential locally-administered addresses, similar to Mininet's `--mac`.
+    Sequential,
+}
+
 /// Configuration for a host node.
 ///
 /// A host is a persistent Linux network namespace. The IP address is applied
@@ -10,6 +20,10 @@ pub struct HostConfig {
     name: String,
     ip: Option<IpAddr>,
     subnet_mask: u8,
+    ipv6: Option<IpAddr>,
+    subnet_mask6: u8,
+    gateway: Option<IpAddr>,
+    mac: Option<[u8; 6]>,
 }
 
 impl HostConfig {
@@ -18,6 +32,10 @@ impl HostConfig {
             name: name.to_string(),
             ip,
             subnet_mask,
+            ipv6: None,
+            subnet_mask6: 64,
+            gateway: None,
+            mac: None,
         }
     }
 
@@ -35,6 +53,42 @@ impl HostConfig {
 
     pub fn subnet_mask(&self) -> u8 {
         self.subnet_mask
+    }
+
+    pub fn set_subnet_mask(&mut self, subnet_mask: u8) {
+        self.subnet_mask = subnet_mask;
+    }
+
+    pub fn ipv6(&self) -> Option<IpAddr> {
+        self.ipv6
+    }
+
+    pub fn set_ipv6(&mut self, ipv6: IpAddr) {
+        self.ipv6 = Some(ipv6);
+    }
+
+    pub fn subnet_mask6(&self) -> u8 {
+        self.subnet_mask6
+    }
+
+    pub fn set_subnet_mask6(&mut self, subnet_mask6: u8) {
+        self.subnet_mask6 = subnet_mask6;
+    }
+
+    pub fn gateway(&self) -> Option<IpAddr> {
+        self.gateway
+    }
+
+    pub fn set_gateway(&mut self, gateway: IpAddr) {
+        self.gateway = Some(gateway);
+    }
+
+    pub fn mac(&self) -> Option<[u8; 6]> {
+        self.mac
+    }
+
+    pub fn set_mac(&mut self, mac: [u8; 6]) {
+        self.mac = Some(mac);
     }
 }
 
@@ -64,6 +118,10 @@ impl SwitchConfig {
 
     pub fn switch_type(&self) -> &SwitchType {
         &self.switch_type
+    }
+
+    pub fn set_switch_type(&mut self, switch_type: SwitchType) {
+        self.switch_type = switch_type;
     }
 }
 
@@ -113,5 +171,9 @@ impl LinkConfig {
 
     pub fn params(&self) -> &LinkParams {
         &self.params
+    }
+
+    pub fn set_params(&mut self, params: LinkParams) {
+        self.params = params;
     }
 }

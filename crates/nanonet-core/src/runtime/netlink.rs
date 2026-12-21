@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::RawFd;
 
 use futures_util::{StreamExt, TryStreamExt};
@@ -9,7 +9,7 @@ use rtnetlink::packet_core::{
 };
 use rtnetlink::packet_route::RouteNetlinkMessage;
 use rtnetlink::packet_route::tc::{TcAttribute, TcHandle, TcMessage};
-use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVeth};
+use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVeth, RouteMessageBuilder};
 
 use crate::config::LinkParams;
 use crate::error::Result;
@@ -200,6 +200,39 @@ impl Netlink {
             self.delete_link(index)?;
         }
         Ok(())
+    }
+
+    /// Add a default route through `gateway`.
+    pub fn add_default_route(&self, gateway: IpAddr) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            let route = match gateway {
+                IpAddr::V4(gateway) => RouteMessageBuilder::<Ipv4Addr>::new()
+                    .destination_prefix(Ipv4Addr::UNSPECIFIED, 0)
+                    .gateway(gateway)
+                    .build(),
+                IpAddr::V6(gateway) => RouteMessageBuilder::<Ipv6Addr>::new()
+                    .destination_prefix(Ipv6Addr::UNSPECIFIED, 0)
+                    .gateway(gateway)
+                    .build(),
+            };
+            handle.route().add(route).execute().await?;
+            Ok(())
+        })
+    }
+
+    /// Add a static neighbour (ARP/NDP) entry.
+    pub fn add_neighbour(&self, index: u32, destination: IpAddr, mac: [u8; 6]) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            handle
+                .neighbours()
+                .add(index, destination)
+                .link_layer_address(&mac)
+                .execute()
+                .await?;
+            Ok(())
+        })
     }
 
     /// Install (or replace) a root netem qdisc on an interface. An empty

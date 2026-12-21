@@ -124,6 +124,90 @@ fn deploy_pingall_and_cleanup_in_user_namespace() {
 }
 
 #[test]
+fn topology_template_with_mac_arp_and_link_defaults_deploys() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let dir = temp_dir("template");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let output = Command::new("unshare")
+        .args(["-Urmn", "env"])
+        .arg(format!("NANONET_NETNS_DIR={}", netns.display()))
+        .arg(format!("NANONET_RUN_DIR={}", run.display()))
+        .arg(bin())
+        .arg("up")
+        .arg("--topo")
+        .arg("single,2")
+        .arg("--ipbase")
+        .arg("10.30.0.0/16")
+        .arg("--prefixlen")
+        .arg("24")
+        .arg("--mac")
+        .arg("--arp")
+        .arg("--link")
+        .arg("tc,delay=1ms,loss=0")
+        .arg("--test")
+        .arg("pingall")
+        .output()
+        .expect("run unshare nanonet up --topo");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("1/1 passed"), "{stdout}");
+    assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn iperf_test_runs_when_iperf_is_available() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    if Command::new("iperf")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| !status.success())
+        .unwrap_or(true)
+    {
+        eprintln!("skipping: iperf is not installed");
+        return;
+    }
+    let dir = temp_dir("iperf");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let output = Command::new("unshare")
+        .args(["-Urmn", "env"])
+        .arg(format!("NANONET_NETNS_DIR={}", netns.display()))
+        .arg(format!("NANONET_RUN_DIR={}", run.display()))
+        .arg(bin())
+        .arg("up")
+        .arg("--topo")
+        .arg("single,2")
+        .arg("--test")
+        .arg("iperf")
+        .output()
+        .expect("run unshare nanonet up --test iperf");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("iperf: h1 -> h2"), "{stdout}");
+    assert!(stdout.contains("Mbits/sec"), "{stdout}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn no_repl_deploys_and_tears_down() {
     if !unshare_available() {
         eprintln!("skipping: unprivileged user/network namespaces are unavailable");

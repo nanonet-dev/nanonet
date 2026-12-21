@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use nanonet::config::SwitchType;
+use nanonet::config::{MacPolicy, SwitchType};
 use nanonet::runtime::{Namespace, Runtime, state};
-use nanonet::topology::Topology;
+use nanonet::topology::{Topology, parse_link_params};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use tracing_subscriber::EnvFilter;
 
@@ -52,8 +52,24 @@ enum Command {
 
 #[derive(Parser)]
 struct UpArgs {
-    /// YAML topology file.
-    topology: PathBuf,
+    /// YAML topology file (optional when --topo is used).
+    topology: Option<PathBuf>,
+
+    /// Build a built-in topology template: single, reversed, linear, tree or torus.
+    #[arg(long)]
+    topo: Option<String>,
+
+    /// Switch backend: linuxbridge (default) or openvswitch.
+    #[arg(long = "switch")]
+    switch_backend: Option<String>,
+
+    /// Use deterministic sequential MAC addresses (Mininet --mac style).
+    #[arg(long)]
+    mac: bool,
+
+    /// Install static ARP/NDP entries for all host pairs.
+    #[arg(long)]
+    arp: bool,
 
     /// Run a test after deployment instead of opening the shell.
     #[arg(long, value_enum)]
@@ -70,11 +86,33 @@ struct UpArgs {
     /// Override the IPv4 range used for automatic addressing.
     #[arg(long)]
     ipbase: Option<String>,
+
+    /// IPv6 range used for automatic address allocation.
+    #[arg(long)]
+    ipbase6: Option<String>,
+
+    /// Prefix length applied to hosts.
+    #[arg(long = "prefixlen")]
+    prefix_len: Option<u8>,
+
+    /// Default link parameters, e.g. tc,bw=10,delay=5ms,loss=1.
+    #[arg(long = "link")]
+    link: Option<String>,
+
+    /// Remove stale nanonet resources before deploying.
+    #[arg(long)]
+    clean: bool,
+
+    /// Start the interactive shell with command echo disabled.
+    #[arg(long)]
+    noecho: bool,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum TestKind {
     Pingall,
+    Pingpair,
+    Iperf,
 }
 
 fn main() -> ExitCode {
@@ -113,12 +151,52 @@ fn run() -> nanonet::Result<()> {
 }
 
 fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
-    let mut topology = Topology::from_yaml(&args.topology)?;
+    if args.clean {
+        return command_clean(false);
+    }
+
+    let switch_type = match &args.switch_backend {
+        Some(value) => parse_switch_type(value)?,
+        None => SwitchType::LinuxBridge,
+    };
+
+    let mut topology = match (&args.topology, &args.topo) {
+        (Some(path), None) => Topology::from_yaml(path)?,
+        (None, Some(spec)) => Topology::from_template(spec, switch_type.clone())?,
+        (Some(_), Some(_)) => {
+            return Err(nanonet::Error::Command(
+                "specify either a topology file or --topo, not both".into(),
+            ));
+        }
+        (None, None) => {
+            return Err(nanonet::Error::Command(
+                "missing topology file or --topo <spec>".into(),
+            ));
+        }
+    };
+    if args.topo.is_none() && args.switch_backend.is_some() {
+        topology.override_switch_type(switch_type);
+    }
     if let Some(name) = args.name {
         topology = topology.with_name(&name);
     }
     if let Some(ipbase) = args.ipbase {
         topology = topology.with_ipbase(&ipbase);
+    }
+    if let Some(ipbase6) = args.ipbase6 {
+        topology = topology.with_ipbase6(&ipbase6);
+    }
+    if let Some(prefix_len) = args.prefix_len {
+        topology = topology.with_prefix_len(prefix_len);
+    }
+    if let Some(link_spec) = args.link {
+        topology.override_link_params(parse_link_params(&link_spec)?);
+    }
+    if args.mac {
+        topology = topology.with_mac_policy(MacPolicy::Sequential);
+    }
+    if args.arp {
+        topology = topology.with_static_arp(true);
     }
     let topology = topology.build()?;
     print_topology(&topology);
@@ -140,7 +218,18 @@ fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
         return Ok(());
     }
 
-    repl::run(&runtime, shutdown)
+    repl::run(&runtime, shutdown, args.noecho)
+}
+
+fn parse_switch_type(value: &str) -> nanonet::Result<SwitchType> {
+    let normalized = value.to_ascii_lowercase().replace(['_', '-'], "");
+    match normalized.as_str() {
+        "linuxbridge" | "bridge" | "lxbr" => Ok(SwitchType::LinuxBridge),
+        "openvswitch" | "ovs" | "ovsk" | "ovsl" => Ok(SwitchType::OpenvSwitch { controller: None }),
+        other => Err(nanonet::Error::Config(format!(
+            "unknown switch backend '{other}' (use linuxbridge or openvswitch)"
+        ))),
+    }
 }
 
 fn run_test(runtime: &Runtime, test: TestKind) -> nanonet::Result<()> {
@@ -160,7 +249,46 @@ fn run_test(runtime: &Runtime, test: TestKind) -> nanonet::Result<()> {
             }
             Ok(())
         }
+        TestKind::Pingpair => {
+            let (source, target) = first_two_hosts(runtime)?;
+            let ok = runtime.ping_pair(source, target, 2)?;
+            println!(
+                "*** {source} <-> {target}: {}",
+                if ok { "OK" } else { "FAILED" }
+            );
+            if !ok {
+                return Err(nanonet::Error::Command(format!(
+                    "pingpair failed: {source} -> {target}"
+                )));
+            }
+            Ok(())
+        }
+        TestKind::Iperf => {
+            let (source, target) = first_two_hosts(runtime)?;
+            let result = runtime.iperf_pair(source, target, 2)?;
+            match result.mbps {
+                Some(mbps) => println!(
+                    "*** iperf: {} -> {}: {mbps:.2} Mbits/sec",
+                    result.source, result.target
+                ),
+                None => println!(
+                    "*** iperf: {} -> {}: completed",
+                    result.source, result.target
+                ),
+            }
+            Ok(())
+        }
     }
+}
+
+fn first_two_hosts(runtime: &Runtime) -> nanonet::Result<(&str, &str)> {
+    let hosts = runtime.hosts();
+    if hosts.len() < 2 {
+        return Err(nanonet::Error::Command(
+            "test requires at least two hosts".into(),
+        ));
+    }
+    Ok((hosts[0].name(), hosts[1].name()))
 }
 
 fn command_validate(path: &PathBuf) -> nanonet::Result<()> {

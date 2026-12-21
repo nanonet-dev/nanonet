@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::os::fd::AsRawFd;
 
 use crate::config::{HostConfig, LinkConfig, LinkParams, SwitchConfig, SwitchType};
@@ -32,6 +33,14 @@ impl PingSummary {
     pub fn success(&self) -> bool {
         self.failures.is_empty()
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct IperfResult {
+    pub source: String,
+    pub target: String,
+    pub mbps: Option<f64>,
+    pub raw: String,
 }
 
 /// The deployed topology. Dropping the runtime tears down every resource it
@@ -135,6 +144,7 @@ impl Runtime {
         }
 
         let root = Netlink::root()?;
+        let mut next_mac: u64 = 1;
 
         for config in &link_configs {
             let (kind_a, kind_b) = (
@@ -167,8 +177,8 @@ impl Runtime {
                 port: port_b,
                 index: index_b,
             };
-            self.configure_link_endpoint(&endpoint_a, config.params(), &root)?;
-            self.configure_link_endpoint(&endpoint_b, config.params(), &root)?;
+            self.configure_link_endpoint(&endpoint_a, config.params(), &root, &mut next_mac)?;
+            self.configure_link_endpoint(&endpoint_b, config.params(), &root, &mut next_mac)?;
 
             self.links.push(Link {
                 node_a: config.node_a().to_string(),
@@ -186,6 +196,7 @@ impl Runtime {
         for host in &self.hosts {
             host.configure()?;
         }
+        self.configure_static_arp()?;
 
         let state = State::new(
             self.topology.name(),
@@ -206,8 +217,24 @@ impl Runtime {
         endpoint: &EndpointSpec<'_>,
         params: &LinkParams,
         root: &Netlink,
+        next_mac: &mut u64,
     ) -> Result<()> {
-        let mac = link::mac_address(endpoint.node, endpoint.port);
+        let custom_mac = if endpoint.kind == NodeKind::Host && endpoint.port == 0 {
+            self.host(endpoint.node).and_then(Host::configured_mac)
+        } else {
+            None
+        };
+        let mac = match custom_mac {
+            Some(mac) => mac,
+            None => match self.topology.mac_policy() {
+                crate::config::MacPolicy::Hashed => link::mac_address(endpoint.node, endpoint.port),
+                crate::config::MacPolicy::Sequential => {
+                    let mac = link::sequential_mac(*next_mac);
+                    *next_mac += 1;
+                    mac
+                }
+            },
+        };
         match endpoint.kind {
             NodeKind::Host => {
                 let host = self
@@ -217,7 +244,7 @@ impl Runtime {
                     .ok_or_else(|| {
                         Error::Config(format!("host '{}' is not deployed", endpoint.node))
                     })?;
-                host.add_interface(endpoint.iface, endpoint.port);
+                host.add_interface(endpoint.iface, endpoint.port, mac);
 
                 let ns_file = host.namespace().open()?;
                 root.move_to_fd(endpoint.index, ns_file.as_raw_fd())?;
@@ -249,6 +276,48 @@ impl Runtime {
         }
 
         tracing::debug!("linked {}:{}", endpoint.node, endpoint.iface);
+        Ok(())
+    }
+
+    fn configure_static_arp(&self) -> Result<()> {
+        if !self.topology.static_arp() {
+            return Ok(());
+        }
+        struct ArpPeer {
+            name: String,
+            addresses: Vec<IpAddr>,
+            mac: [u8; 6],
+        }
+        let mut peers: Vec<ArpPeer> = Vec::new();
+        for host in &self.hosts {
+            let Some(mac) = host.mac() else {
+                continue;
+            };
+            let mut addresses = Vec::new();
+            if let Some(ip) = host.ip() {
+                addresses.push(ip);
+            }
+            if let Some(ipv6) = host.ipv6() {
+                addresses.push(ipv6);
+            }
+            if !addresses.is_empty() {
+                peers.push(ArpPeer {
+                    name: host.name().to_string(),
+                    addresses,
+                    mac,
+                });
+            }
+        }
+        for host in &self.hosts {
+            for peer in &peers {
+                if peer.name == host.name() {
+                    continue;
+                }
+                for address in &peer.addresses {
+                    host.add_neighbour(*address, peer.mac)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -288,6 +357,7 @@ impl Runtime {
             .ok_or_else(|| Error::Config(format!("unknown host '{target}'")))?;
         let ip = target_host
             .ip()
+            .or_else(|| target_host.ipv6())
             .ok_or_else(|| Error::Config(format!("host '{target}' has no IP address")))?;
         source_host.ping(ip, timeout_secs)
     }
@@ -313,6 +383,77 @@ impl Runtime {
             }
         }
         summary
+    }
+
+    /// Run an iperf TCP throughput test between two hosts using the system
+    /// `iperf` binary inside their namespaces.
+    pub fn iperf_pair(&self, source: &str, target: &str, seconds: u32) -> Result<IperfResult> {
+        self.iperf_pair_with_mode(source, target, seconds, false)
+    }
+
+    /// Run an iperf UDP throughput test between two hosts.
+    pub fn iperf_udp_pair(&self, source: &str, target: &str, seconds: u32) -> Result<IperfResult> {
+        self.iperf_pair_with_mode(source, target, seconds, true)
+    }
+
+    fn iperf_pair_with_mode(
+        &self,
+        source: &str,
+        target: &str,
+        seconds: u32,
+        udp: bool,
+    ) -> Result<IperfResult> {
+        let source_host = self
+            .host(source)
+            .ok_or_else(|| Error::Config(format!("unknown host '{source}'")))?;
+        let target_host = self
+            .host(target)
+            .ok_or_else(|| Error::Config(format!("unknown host '{target}'")))?;
+        let ip = target_host
+            .ip()
+            .or_else(|| target_host.ipv6())
+            .ok_or_else(|| Error::Config(format!("host '{target}' has no IP address")))?;
+        let seconds = seconds.clamp(1, 120);
+        let port = 5001u16;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let output_path = std::env::temp_dir().join(format!(
+            "nanonet-iperf-{}-{}-{nanos}.out",
+            std::process::id(),
+            target
+        ));
+        let mode = if udp { "-u " } else { "" };
+        let server_command = format!("iperf -s {mode}-p {port}");
+        let mut server = target_host.spawn_shell_to_file(&server_command, &output_path)?;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let client_command = if udp {
+            format!("iperf -u -c {ip} -p {port} -t {seconds}")
+        } else {
+            format!("iperf -c {ip} -p {port} -t {seconds}")
+        };
+        let output = source_host.output_shell(&client_command);
+        let _ = server.kill();
+        let _ = server.wait();
+        let raw_server = std::fs::read_to_string(&output_path).unwrap_or_default();
+        let _ = std::fs::remove_file(&output_path);
+        let output = output?;
+        let raw_client = String::from_utf8_lossy(&output.stdout).to_string();
+        if !output.status.success() {
+            return Err(Error::Command(format!(
+                "iperf failed: {}{}",
+                raw_client,
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+        let mbps = parse_iperf_mbps(&raw_client).or_else(|| parse_iperf_mbps(&raw_server));
+        Ok(IperfResult {
+            source: source.to_string(),
+            target: target.to_string(),
+            mbps,
+            raw: raw_client,
+        })
     }
 
     /// Set all links between two nodes up or down. Returns the number of links
@@ -414,6 +555,24 @@ impl Runtime {
         }
         self.cleaned = true;
 
+        // Delete root-namespace link ends explicitly before tearing down the
+        // bridges they are attached to. Destroying a veth end also destroys
+        // its peer, which avoids briefly leaving stale interfaces behind.
+        if let Ok(root) = Netlink::root() {
+            for link in &self.links {
+                if link.kind_a == NodeKind::Switch
+                    && let Err(e) = root.delete_link_by_name(&link.iface_a)
+                {
+                    tracing::debug!("failed to delete link '{}': {e}", link.iface_a);
+                }
+                if link.kind_b == NodeKind::Switch
+                    && let Err(e) = root.delete_link_by_name(&link.iface_b)
+                {
+                    tracing::debug!("failed to delete link '{}': {e}", link.iface_b);
+                }
+            }
+        }
+
         for host in &self.hosts {
             if let Err(e) = host.delete() {
                 tracing::warn!("failed to delete host '{}': {e}", host.name());
@@ -463,4 +622,27 @@ fn next_port(ports: &mut HashMap<String, u16>, node: &str) -> Result<u16> {
         .checked_add(1)
         .ok_or_else(|| Error::Config(format!("too many interfaces on '{node}'")))?;
     Ok(current)
+}
+
+fn parse_iperf_mbps(output: &str) -> Option<f64> {
+    let mut value = None;
+    for line in output.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        for (index, token) in tokens.iter().enumerate() {
+            let unit = token.trim_end_matches(',');
+            let factor = match unit {
+                "Gbits/sec" => 1000.0,
+                "Mbits/sec" => 1.0,
+                "Kbits/sec" => 0.001,
+                "bits/sec" => 0.000_001,
+                _ => continue,
+            };
+            if index > 0
+                && let Ok(parsed) = tokens[index - 1].trim_end_matches(',').parse::<f64>()
+            {
+                value = Some(parsed * factor);
+            }
+        }
+    }
+    value
 }

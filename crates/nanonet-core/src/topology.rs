@@ -1,14 +1,16 @@
 use std::collections::HashSet;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::time::Duration;
 
-use ipnet::Ipv4Net;
+use ipnet::{Ipv4Net, Ipv6Net};
 use serde::Deserialize;
 
-use crate::config::{HostConfig, LinkConfig, LinkParams, SwitchConfig, SwitchType};
+use crate::config::{HostConfig, LinkConfig, LinkParams, MacPolicy, SwitchConfig, SwitchType};
 use crate::error::{Error, Result};
+
+pub mod templates;
 
 /// A declarative network topology.
 ///
@@ -22,6 +24,9 @@ pub struct Topology {
     links: Vec<LinkConfig>,
     node_names: HashSet<String>,
     ipbase: Ipv4Net,
+    ipbase6: Option<Ipv6Net>,
+    mac_policy: MacPolicy,
+    static_arp: bool,
     errors: Vec<String>,
 }
 
@@ -40,6 +45,9 @@ impl Topology {
             links: Vec::new(),
             node_names: HashSet::new(),
             ipbase: "10.0.0.0/8".parse().expect("default ipbase is valid"),
+            ipbase6: None,
+            mac_policy: MacPolicy::Hashed,
+            static_arp: false,
             errors: Vec::new(),
         }
     }
@@ -56,6 +64,100 @@ impl Topology {
             Err(e) => self.record_error(format!("invalid ipbase '{cidr}': {e}")),
         }
         self
+    }
+
+    /// Set the IPv6 range used to automatically allocate addresses to hosts
+    /// without an explicit IPv6 address.
+    pub fn with_ipbase6(mut self, cidr: &str) -> Self {
+        match cidr.parse::<Ipv6Net>() {
+            Ok(net) => self.ipbase6 = Some(net),
+            Err(e) => self.record_error(format!("invalid ipbase6 '{cidr}': {e}")),
+        }
+        self
+    }
+
+    pub fn with_mac_policy(mut self, policy: MacPolicy) -> Self {
+        self.mac_policy = policy;
+        self
+    }
+
+    /// Add static ARP/neighbour entries for all host pairs when deploying.
+    pub fn with_static_arp(mut self, enabled: bool) -> Self {
+        self.static_arp = enabled;
+        self
+    }
+
+    /// Override the subnet mask of every host. Useful for the CLI's
+    /// `--prefixlen` option.
+    pub fn with_prefix_len(mut self, prefix_len: u8) -> Self {
+        if prefix_len == 0 || prefix_len > 128 {
+            self.record_error(format!(
+                "invalid prefix length /{prefix_len} (expected 1-128)"
+            ));
+            return self;
+        }
+        for host in &mut self.hosts {
+            host.set_subnet_mask(prefix_len);
+            if host.ipv6().is_some() {
+                host.set_subnet_mask6(prefix_len);
+            }
+        }
+        self
+    }
+
+    /// Replace the switch type of every switch. Used by the CLI's `--switch`
+    /// override for templates and loaded topologies.
+    pub fn override_switch_type(&mut self, switch_type: SwitchType) {
+        for switch in &mut self.switches {
+            switch.set_switch_type(switch_type.clone());
+        }
+    }
+
+    /// Replace the parameters of every link.
+    pub fn override_link_params(&mut self, params: LinkParams) {
+        for link in &mut self.links {
+            link.set_params(params.clone());
+        }
+    }
+
+    pub fn set_host_gateway(&mut self, name: &str, gateway: IpAddr) -> bool {
+        if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
+            host.set_gateway(gateway);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_host_mac(&mut self, name: &str, mac: [u8; 6]) -> bool {
+        if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
+            host.set_mac(mac);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_host_ipv6(&mut self, name: &str, ipv6: IpAddr, prefix_len: u8) -> bool {
+        if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
+            host.set_ipv6(ipv6);
+            host.set_subnet_mask6(prefix_len);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn mac_policy(&self) -> MacPolicy {
+        self.mac_policy
+    }
+
+    pub fn static_arp(&self) -> bool {
+        self.static_arp
+    }
+
+    pub fn ipbase6(&self) -> Option<Ipv6Net> {
+        self.ipbase6
     }
 
     pub fn add_host(self, name: &str, ip: &str, subnet_mask: u8) -> Self {
@@ -174,6 +276,12 @@ impl Topology {
         if let Some(ipbase) = file.ipbase {
             topo = topo.with_ipbase(&ipbase);
         }
+        if let Some(ipbase6) = file.ipbase6 {
+            topo = topo.with_ipbase6(&ipbase6);
+        }
+        if let Some(arp) = file.arp {
+            topo = topo.with_static_arp(arp);
+        }
 
         for node in file.nodes {
             let kind = node.node_type.unwrap_or_else(|| {
@@ -184,12 +292,65 @@ impl Topology {
                 }
             });
             if kind.eq_ignore_ascii_case("host") {
+                let ipv6 = match node.ipv6 {
+                    Some(value) => match value.parse::<Ipv6Addr>() {
+                        Ok(ip) => Some(ip),
+                        Err(e) => {
+                            topo.record_error(format!(
+                                "host '{}' has invalid IPv6 '{value}': {e}",
+                                node.name
+                            ));
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                let gateway = match node.gateway {
+                    Some(value) => match value.parse::<IpAddr>() {
+                        Ok(ip) => Some(ip),
+                        Err(e) => {
+                            topo.record_error(format!(
+                                "host '{}' has invalid gateway '{value}': {e}",
+                                node.name
+                            ));
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                let mac = match node.mac {
+                    Some(value) => match parse_mac(&value) {
+                        Ok(mac) => Some(mac),
+                        Err(message) => {
+                            topo.record_error(format!("host '{}': {message}", node.name));
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                let existing = topo.hosts.len();
                 match node.ip {
                     Some(ip) => {
                         topo = topo.add_host(&node.name, &ip, node.subnet_mask.unwrap_or(8));
                     }
                     None => {
                         topo = topo.add_host_auto(&node.name, node.subnet_mask.unwrap_or(8));
+                    }
+                }
+                if topo.hosts.len() > existing
+                    && let Some(host) = topo.hosts.last_mut()
+                {
+                    if let Some(ipv6) = ipv6 {
+                        host.set_ipv6(IpAddr::V6(ipv6));
+                        if let Some(prefix) = node.subnet_mask {
+                            host.set_subnet_mask6(prefix);
+                        }
+                    }
+                    if let Some(gateway) = gateway {
+                        host.set_gateway(gateway);
+                    }
+                    if let Some(mac) = mac {
+                        host.set_mac(mac);
                     }
                 }
             } else if kind.eq_ignore_ascii_case("switch") {
@@ -263,6 +424,35 @@ impl Topology {
             }
         }
 
+        for host in &self.hosts {
+            if let Some(ip) = host.ip() {
+                let max_mask = if ip.is_ipv4() { 32 } else { 128 };
+                if host.subnet_mask() > max_mask || host.subnet_mask() == 0 {
+                    return Err(Error::Topology(format!(
+                        "host '{}' has invalid subnet mask /{} for {ip} (expected 1-{max_mask})",
+                        host.name(),
+                        host.subnet_mask()
+                    )));
+                }
+            } else if host.subnet_mask() == 0 || host.subnet_mask() > 32 {
+                return Err(Error::Topology(format!(
+                    "host '{}' has invalid subnet mask /{} for IPv4 (expected 1-32)",
+                    host.name(),
+                    host.subnet_mask()
+                )));
+            }
+            if let Some(ipv6) = host.ipv6() {
+                let max_mask = if ipv6.is_ipv6() { 128 } else { 32 };
+                if host.subnet_mask6() > max_mask || host.subnet_mask6() == 0 {
+                    return Err(Error::Topology(format!(
+                        "host '{}' has invalid IPv6 subnet mask /{} for {ipv6}",
+                        host.name(),
+                        host.subnet_mask6()
+                    )));
+                }
+            }
+        }
+
         for link in &self.links {
             for node in [link.node_a(), link.node_b()] {
                 if !self.node_names.contains(node) {
@@ -282,6 +472,7 @@ impl Topology {
 
         self.validate_interface_names()?;
         self.assign_missing_ips()?;
+        self.assign_missing_ipv6()?;
 
         let mut seen = HashSet::new();
         for host in &self.hosts {
@@ -290,6 +481,17 @@ impl Topology {
             {
                 return Err(Error::Topology(format!(
                     "duplicate IP address {ip} (used by host '{}')",
+                    host.name()
+                )));
+            }
+        }
+        let mut seen6 = HashSet::new();
+        for host in &self.hosts {
+            if let Some(ipv6) = host.ipv6()
+                && !seen6.insert(ipv6)
+            {
+                return Err(Error::Topology(format!(
+                    "duplicate IPv6 address {ipv6} (used by host '{}')",
                     host.name()
                 )));
             }
@@ -372,6 +574,48 @@ impl Topology {
         Ok(())
     }
 
+    fn assign_missing_ipv6(&mut self) -> Result<()> {
+        let Some(net) = self.ipbase6 else {
+            return Ok(());
+        };
+        let mut used: HashSet<IpAddr> = self.hosts.iter().filter_map(HostConfig::ipv6).collect();
+        let base = u128::from(net.network());
+        let prefix = net.prefix_len();
+        let host_bits = 128u32.saturating_sub(prefix as u32);
+        let max_offset = if prefix >= 127 {
+            1u128 << host_bits
+        } else if host_bits >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << host_bits) - 1
+        };
+        let mut offset = if prefix >= 127 { 0u128 } else { 1u128 };
+        for host in &mut self.hosts {
+            if host.ipv6().is_some() {
+                continue;
+            }
+            let mut candidate = None;
+            while offset < max_offset {
+                let ip = Ipv6Addr::from(base.wrapping_add(offset));
+                offset += 1;
+                if used.contains(&IpAddr::V6(ip)) {
+                    continue;
+                }
+                candidate = Some(ip);
+                break;
+            }
+            let Some(ip) = candidate else {
+                return Err(Error::Topology(format!(
+                    "ipbase6 {net} does not contain enough addresses for all hosts"
+                )));
+            };
+            used.insert(IpAddr::V6(ip));
+            host.set_ipv6(IpAddr::V6(ip));
+            host.set_subnet_mask6(prefix);
+        }
+        Ok(())
+    }
+
     fn claim_node_name(&mut self, name: &str) -> bool {
         if !valid_node_name(name) {
             self.record_error(format!(
@@ -431,6 +675,8 @@ pub(crate) fn validate_link_params(params: &LinkParams) -> std::result::Result<(
 struct FileTopology {
     name: Option<String>,
     ipbase: Option<String>,
+    ipbase6: Option<String>,
+    arp: Option<bool>,
     nodes: Vec<FileNode>,
     #[serde(default)]
     links: Vec<FileLink>,
@@ -442,7 +688,10 @@ struct FileNode {
     #[serde(rename = "type")]
     node_type: Option<String>,
     ip: Option<String>,
+    ipv6: Option<String>,
     subnet_mask: Option<u8>,
+    gateway: Option<String>,
+    mac: Option<String>,
     switch_type: Option<String>,
     controller: Option<String>,
 }
@@ -505,6 +754,93 @@ impl LinkParamsFile {
             reorder,
         })
     }
+}
+
+/// Parse a MAC address such as `00:11:22:33:44:55` or
+/// `00-11-22-33-44-55`.
+pub fn parse_mac(value: &str) -> std::result::Result<[u8; 6], String> {
+    let parts: Vec<&str> = value.split([':', '-']).collect();
+    if parts.len() != 6 {
+        return Err(format!(
+            "invalid MAC address '{value}' (expected six octets separated by ':' or '-')"
+        ));
+    }
+    let mut mac = [0u8; 6];
+    for (index, part) in parts.iter().enumerate() {
+        if part.len() != 2 {
+            return Err(format!("invalid MAC address '{value}'"));
+        }
+        mac[index] =
+            u8::from_str_radix(part, 16).map_err(|_| format!("invalid MAC address '{value}'"))?;
+    }
+    Ok(mac)
+}
+
+/// Parse a link-parameter specification such as
+/// `bw=10,delay=5ms,loss=1` or Mininet's `tc,bw=10,delay=5ms`.
+pub fn parse_link_params(spec: &str) -> Result<LinkParams> {
+    let mut params = LinkParams::default();
+    let mut saw_item = false;
+    for item in spec.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = item.split_once('=') else {
+            if !saw_item
+                && matches!(
+                    item.to_ascii_lowercase().as_str(),
+                    "tc" | "tclink" | "netem" | "link"
+                )
+            {
+                continue;
+            }
+            return Err(Error::Topology(format!(
+                "invalid link parameter '{item}' (expected key=value)"
+            )));
+        };
+        let key = key.trim();
+        let value = value.trim();
+        match key {
+            "bw" | "bandwidth" => {
+                let mbps: f64 = value
+                    .parse()
+                    .map_err(|_| Error::Topology(format!("invalid bandwidth '{value}'")))?;
+                if !mbps.is_finite() || mbps <= 0.0 {
+                    return Err(Error::Topology(
+                        "bandwidth must be a finite number greater than zero".into(),
+                    ));
+                }
+                params.bandwidth_kbps = Some((mbps * 1000.0).round() as u64);
+            }
+            "delay" => params.delay = Some(parse_duration(value)?),
+            "jitter" => params.jitter = Some(parse_duration(value)?),
+            "loss" => params.loss = Some(parse_percent(value, "loss")?),
+            "corrupt" => params.corrupt = Some(parse_percent(value, "corrupt")?),
+            "reorder" => params.reorder = Some(parse_percent(value, "reorder")?),
+            other => {
+                return Err(Error::Topology(format!(
+                    "unknown link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder)"
+                )));
+            }
+        }
+        saw_item = true;
+    }
+    validate_link_params(&params).map_err(Error::Topology)?;
+    Ok(params)
+}
+
+fn parse_percent(value: &str, name: &str) -> Result<f64> {
+    let value = value.trim_end_matches('%');
+    let percent: f64 = value
+        .parse()
+        .map_err(|_| Error::Topology(format!("invalid {name} percentage '{value}'")))?;
+    if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
+        return Err(Error::Topology(format!(
+            "{name} must be between 0 and 100 percent"
+        )));
+    }
+    Ok(percent)
 }
 
 /// Parse durations such as `5ms`, `250us`, `1.5s`, or a bare number of
@@ -734,5 +1070,75 @@ links:
             .unwrap_err()
             .to_string();
         assert!(err.contains("does not contain enough addresses"), "{err}");
+    }
+
+    #[test]
+    fn yaml_extensions_parse_ipv6_gateway_and_mac() {
+        let yaml = r#"
+name: ext
+ipbase: 10.2.0.0/16
+ipbase6: fd00:2::/64
+arp: true
+nodes:
+  - name: h1
+    ip: 10.2.0.1
+    ipv6: fd00:2::10
+    gateway: 10.2.0.254
+    mac: 00:11:22:33:44:55
+  - name: h2
+    subnet_mask: 24
+links:
+  - node_a: h1
+    node_b: h2
+"#;
+        let topo = Topology::from_yaml_str(yaml).unwrap().build().unwrap();
+        assert!(topo.static_arp());
+        let h1 = &topo.hosts()[0];
+        assert_eq!(h1.gateway(), Some("10.2.0.254".parse().unwrap()));
+        assert_eq!(h1.mac(), Some([0, 0x11, 0x22, 0x33, 0x44, 0x55]));
+        assert_eq!(h1.ipv6(), Some("fd00:2::10".parse().unwrap()));
+        assert_eq!(h1.subnet_mask6(), 64);
+        let h2 = &topo.hosts()[1];
+        assert_eq!(h2.ip(), Some("10.2.0.2".parse().unwrap()));
+        assert_eq!(h2.subnet_mask(), 24);
+        assert_eq!(h2.ipv6(), Some("fd00:2::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn prefix_len_override_applies_to_hosts() {
+        let topo = Topology::new()
+            .add_host("h1", "10.0.0.1", 8)
+            .with_prefix_len(24)
+            .build()
+            .unwrap();
+        assert_eq!(topo.hosts()[0].subnet_mask(), 24);
+    }
+
+    #[test]
+    fn parse_link_params_accepts_mininet_style_spec() {
+        let params =
+            parse_link_params("tc,bw=10,delay=5ms,jitter=1ms,loss=1,corrupt=0.1,reorder=2")
+                .unwrap();
+        assert_eq!(params.bandwidth_kbps, Some(10_000));
+        assert_eq!(params.delay, Some(Duration::from_millis(5)));
+        assert_eq!(params.jitter, Some(Duration::from_millis(1)));
+        assert_eq!(params.loss, Some(1.0));
+        assert_eq!(params.corrupt, Some(0.1));
+        assert_eq!(params.reorder, Some(2.0));
+        assert!(parse_link_params("reorder=1").is_err());
+        assert!(parse_link_params("bw=0").is_err());
+    }
+
+    #[test]
+    fn parse_mac_accepts_colon_and_dash() {
+        assert_eq!(
+            parse_mac("00:11:22:33:44:55").unwrap(),
+            [0, 17, 34, 51, 68, 85]
+        );
+        assert_eq!(
+            parse_mac("00-11-22-33-44-55").unwrap(),
+            [0, 17, 34, 51, 68, 85]
+        );
+        assert!(parse_mac("nope").is_err());
     }
 }

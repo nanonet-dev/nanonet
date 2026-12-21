@@ -77,3 +77,8 @@ pub fn mac_address(node: &str, port: u16) -> [u8; 6] {
         port as u8,
     ]
 }
+
+/// Sequential MAC address compatible with Mininet's `--mac` option.
+pub fn sequential_mac(index: u64) -> [u8; 6] {
+    [0x00, 0x00, 0x00, 0x00, (index >> 8) as u8, index as u8]
+}
