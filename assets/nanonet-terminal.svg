@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-label="nanonet terminal session showing validation, rootless deployment with iperf test">
+  <defs>
+    <style>
+      .bg { fill: #0d1014; }
+      .bar { fill: #151a20; }
+      .line { stroke: #2c313a; stroke-width: 1; }
+      .dot-r { fill: #6b3b3b; }
+      .dot-y { fill: #6b5a35; }
+      .dot-g { fill: #356b4b; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+      .dim { fill: #6f7882; }
+      .text { fill: #d6dae0; }
+      .prompt { fill: #7cc79c; }
+      .ok { fill: #7cc79c; }
+    </style>
+  </defs>
+  <rect class="bg" x="1" y="1" width="998" height="598" rx="12" fill="#0d1014" stroke="#2c313a"/>
+  <path class="bar" d="M1 12 Q1 1 12 1 H988 Q999 1 999 12 V38 H1 Z"/>
+  <circle class="dot-r" cx="24" cy="20" r="5"/>
+  <circle class="dot-y" cx="42" cy="20" r="5"/>
+  <circle class="dot-g" cx="60" cy="20" r="5"/>
+  <text class="mono dim" x="500" y="24" text-anchor="middle" font-size="12">nanonet — quick start</text>
+  <line class="line" x1="1" y1="38" x2="999" y2="38"/>
+
+  <g class="mono">
+    <text x="32" y="68"><tspan class="prompt">$</tspan><tspan class="text"> nanonet validate examples/topology.yaml</tspan></text>
+    <text class="text" x="32" y="92">*** topology 'example': 3 host(s), 2 switch(es), 4 link(s)</text>
+    <text class="dim" x="32" y="114">    host   h1 10.0.0.1/24</text>
+    <text class="dim" x="32" y="136">    host   h2 10.0.0.2/24</text>
+    <text class="dim" x="32" y="158">    host   h3 10.0.0.3/24</text>
+    <text class="dim" x="32" y="180">    switch s1 (linux_bridge)</text>
+    <text class="dim" x="32" y="202">    switch s2 (linux_bridge)</text>
+    <text class="dim" x="32" y="224">    link   h1 &lt;-&gt; s1</text>
+    <text class="dim" x="32" y="246">    link   h2 &lt;-&gt; s2</text>
+    <text class="dim" x="32" y="268">    link   h3 &lt;-&gt; s1</text>
+    <text class="dim" x="32" y="290">    link   s1 &lt;-&gt; s2</text>
+    <text class="ok" x="32" y="316">*** topology is valid</text>
+
+    <text x="32" y="362"><tspan class="prompt">$</tspan><tspan class="text"> nanonet --rootless up --topo single,2 --test iperf</tspan></text>
+    <text class="text" x="32" y="386">*** topology 'topology': 2 host(s), 1 switch(es), 2 link(s)</text>
+    <text class="dim" x="32" y="408">    host   h1 10.0.0.1/8</text>
+    <text class="dim" x="32" y="430">    host   h2 10.0.0.2/8</text>
+    <text class="dim" x="32" y="452">    switch s1 (linux_bridge)</text>
+    <text class="dim" x="32" y="474">    link   h1 &lt;-&gt; s1</text>
+    <text class="dim" x="32" y="496">    link   h2 &lt;-&gt; s1</text>
+    <text class="text" x="32" y="520">*** deployed 2 host(s), 1 bridge(s), 2 link(s)</text>
+    <text class="ok" x="32" y="544">*** iperf: h1 -&gt; h2: 5320.00 Mbits/sec</text>
+
+    <text class="dim" x="32" y="576" font-size="12">validate needs no root  ·  --rootless uses unprivileged user and network namespaces</text>
+  </g>
+</svg>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nanonet — Linux network emulator in Rust</title>
-  <meta name="description" content="nanonet is a Linux network emulator written in Rust. Hosts are network namespaces, switches are Linux bridges or Open vSwitch bridges, and links are veth pairs shaped with netem.">
+  <meta name="description" content="nanonet is a Linux network emulator written in Rust. Hosts are network namespaces, switches are Linux or Open vSwitch bridges, and links are veth pairs shaped with HTB and netem.">
   <link rel="icon" href="assets/nanonet.svg" type="image/svg+xml">
   <meta name="theme-color" content="#14161a">
   <style>
@@ -55,6 +55,8 @@
     }
     .topnav a { color: var(--muted); }
     .topnav a:hover { color: var(--fg); }
+    .topnav a.github { color: var(--accent); }
+    .topnav a.github:hover { color: var(--accent); text-decoration: underline; }
 
     main { border-top: 1px solid var(--border); }
     section { padding-top: 1.8rem; }
@@ -101,18 +103,19 @@
       <img class="logo" src="assets/nanonet.svg" alt="" width="72" height="72">
       <h1>nanonet</h1>
       <p class="tagline">
-        A Linux network emulator written in Rust. Hosts are persistent network namespaces,
-        switches are Linux bridges or Open vSwitch bridges, and links are veth pairs shaped
-        with netem.
+        A native Linux network emulator written in Rust. Hosts are persistent network namespaces,
+        switches are Linux or Open vSwitch bridges, and links are veth pairs shaped with HTB and
+        netem.
       </p>
       <nav class="topnav" aria-label="Page sections">
         <a href="#overview">Overview</a>
         <a href="#install">Install</a>
         <a href="#examples">Examples</a>
+        <a href="#automation">Automation</a>
         <a href="#how">How it works</a>
         <a href="#commands">CLI &amp; REPL</a>
         <a href="#limits">Limits</a>
-        <a href="https://github.com/nanonet-project/nanonet">GitHub</a>
+        <a class="github" href="https://github.com/nanonet-project/nanonet">GitHub</a>
       </nav>
     </header>
 
@@ -120,9 +123,9 @@
       <section id="overview">
         <h2>What it is</h2>
         <p>
-          nanonet is a native Linux network emulator. A topology can be described in YAML,
-          from a built-in template, or with the Rust library API; deploying it creates real
-          Linux namespaces, bridges, veth links and traffic-control rules.
+          nanonet builds network testbeds directly on the Linux kernel. A topology can be
+          described in YAML, from a built-in template, or with the Rust library API; deploying it
+          creates real Linux namespaces, bridges, veth links and traffic-control rules.
         </p>
         <p>
           Setup and teardown use native kernel interfaces: <code>nix</code> for namespaces and
@@ -132,14 +135,22 @@
         </p>
         <ul>
           <li>Hosts are persistent <code>netns</code> bind mounts under <code>/run/netns</code>.</li>
-          <li>Switches are Linux bridges in the root namespace or Open vSwitch bridges managed through OVSDB.</li>
-          <li>Links are veth pairs with deterministic or sequential MACs and netem shaping on both ends.</li>
-          <li>Includes an interactive shell, crash-recovery state, and a Rust library API.</li>
-          <li>Early beta (<code>v0.1.2</code>); root is required for deployment, while <code>nanonet validate</code> needs no privileges.</li>
+          <li>Switches are Linux bridges in the root namespace or Open vSwitch bridges managed
+            through OVSDB, including VLAN tag/trunk configuration.</li>
+          <li>Links are veth pairs with deterministic or sequential MACs, HTB bandwidth shaping,
+            netem impairment, per-direction asymmetry and offload control.</li>
+          <li>Topologies can be YAML, Rust code or built-in templates, with a JSON schema for
+            editors and CI.</li>
+          <li>Includes an interactive shell, timed scenarios and assertions, reproducible
+            artifacts, an HTTP/JSON daemon, rootless mode, <code>doctor</code> preflight checks and
+            crash-recovery state.</li>
+          <li>Early beta (<code>v0.1.2</code>); root is required for standard deployment, while
+            <code>nanonet validate</code> needs no privileges and <code>--rootless</code> uses
+            unprivileged user and network namespaces.</li>
         </ul>
         <figure>
-          <img src="assets/nanonet-terminal.svg" width="1000" height="560" loading="lazy" decoding="async" alt="Example terminal output: validating a topology, deploying it and running pingall and iperf tests">
-          <figcaption>Validate safely, deploy, run tests, then let teardown clean everything up.</figcaption>
+          <img src="assets/nanonet-terminal.svg" width="1000" height="600" loading="lazy" decoding="async" alt="Example terminal output: validating a topology, deploying rootless and running an iperf test">
+          <figcaption>Validate safely, deploy rootless, run tests, then let teardown clean everything up.</figcaption>
         </figure>
       </section>
 
@@ -153,12 +164,17 @@ cargo install nanonet-cli
 cargo add nanonet
 
 # or build/install from a checkout
-cargo install --path crates/nanonet-cli</code></pre>
+cargo install --path crates/nanonet-cli
+
+# Check kernel, capabilities, directories and optional tools
+nanonet doctor</code></pre>
         <p class="muted">
-          Requirements: Linux, Rust 1.85+ (edition 2024), and root for deployment.
-          Optional tools: <code>iperf</code>/<code>iperf3</code> for throughput tests,
-          <code>ovsdb-server</code> + <code>ovs-vswitchd</code> for OVS, and
-          <code>iptables</code>/<code>nft</code> for NAT masquerade.
+          Requirements: Linux with network namespaces, veth, bridges, <code>netem</code> and
+          <code>htb</code>; Rust 1.85+ (edition 2024) to build from source; root or
+          <code>--rootless</code> for deployment. Optional tools: <code>iperf</code>/<code>iperf3</code>
+          for throughput tests, <code>ovsdb-server</code> + <code>ovs-vswitchd</code> for OVS,
+          <code>tcpdump</code>, <code>xterm</code>, and <code>iptables</code>/<code>nft</code> for NAT
+          masquerade.
         </p>
       </section>
 
@@ -187,18 +203,21 @@ links:
     node_b: s1
     bw: 10          # Mbps
     delay: 5ms
-    jitter: 1ms
-    max_queue_size: 100
+    loss: 1
   - node_a: h2
     node_b: s1</code></pre>
 
         <h3>Validate, deploy and test</h3>
 <pre><code>nanonet validate topology.yaml
 
+# Standard deployment
 sudo "$(command -v nanonet)" up topology.yaml
 sudo "$(command -v nanonet)" up topology.yaml --test pingall
 sudo "$(command -v nanonet)" up topology.yaml --test iperf
 sudo "$(command -v nanonet)" up topology.yaml --no-repl
+
+# Unprivileged user and network namespaces
+nanonet --rootless up topology.yaml --test pingall
 
 # Run a command in a deployed host from another terminal
 sudo "$(command -v nanonet)" exec h1 -- ip addr</code></pre>
@@ -211,9 +230,14 @@ nanonet&gt; pingall
 nanonet&gt; pingpair h1 h2
 nanonet&gt; iperf h1 h2 2
 nanonet&gt; link h1 s1 delay=50ms,loss=1
+nanonet&gt; link h1 s1 delay=5ms,rev_delay=25ms
 nanonet&gt; link h1 s1 down
 nanonet&gt; link h1 s1 up
 nanonet&gt; link h1 s1 clear
+nanonet&gt; stats
+nanonet&gt; metadata
+nanonet&gt; scenario examples/scenario.yaml
+nanonet&gt; artifacts /tmp/nanonet-artifacts
 nanonet&gt; exit</code></pre>
 
         <h3>Built-in templates and flags</h3>
@@ -224,20 +248,27 @@ sudo "$(command -v nanonet)" up --topo tree,2,2 --test iperf
 
 # Addressing and link defaults
 sudo "$(command -v nanonet)" up --topo single,3 \
-  --mac --arp --prefixlen 24 --link tc,bw=100,delay=2ms,loss=1</code></pre>
+  --mac --arp --prefixlen 24 --link bw=100,delay=2ms,rev_delay=10ms,loss=0.5</code></pre>
 
-        <h3>Open vSwitch and controllers</h3>
+        <h3>Open vSwitch, VLANs and controllers</h3>
 <pre><code># Requires a running ovsdb-server and ovs-vswitchd
 sudo "$(command -v nanonet)" up examples/openvswitch.yaml \
   --controller remote,ip=127.0.0.1,port=6653 --test pingall
 
 # Spawn a controller command instead
 sudo "$(command -v nanonet)" up examples/openvswitch.yaml \
-  --controller "cmd=/path/to/controller,ip=127.0.0.1,port=6653"</code></pre>
+  --controller "cmd=/path/to/controller,ip=127.0.0.1,port=6653"
+
+# Configure OVS ports from the shell (native OVSDB transactions)
+nanonet&gt; ovs-vsctl show
+nanonet&gt; ovs-vsctl set port h1-eth1 tag=10 trunks=10,20
+nanonet&gt; dpctl show
+nanonet&gt; dpctl dump-ports</code></pre>
         <p class="muted">
-          OVS bridges, ports and controllers are managed through OVSDB transactions. Use
-          <code>ovs-vsctl show|list-br|list-ports|add-br|del-br|add-port|del-port</code> and
-          <code>dpctl show|dump-ports</code> from the REPL to inspect or change them.
+          OVS bridges, ports, VLAN tags/trunks and controllers are managed through OVSDB
+          transactions. Use <code>ovs-vsctl show|list-br|list-ports|add-br|del-br|add-port|del-port|set-controller|set-fail-mode</code>
+          and <code>dpctl show|dump-ports</code> from the REPL to inspect or change them. OpenFlow
+          flow manipulation is not implemented.
         </p>
 
         <h3>NAT, IPv6 and static ARP</h3>
@@ -279,6 +310,53 @@ fn main() -&gt; nanonet::Result&lt;()&gt; {
 }</code></pre>
       </section>
 
+      <section id="automation">
+        <h2>Experiments and automation</h2>
+
+        <h3>Timed scenarios and artifacts</h3>
+<pre><code>nanonet run topology.yaml \
+  --scenario scenario.yaml \
+  --artifacts /tmp/nanonet-run</code></pre>
+<pre><code>name: link-impairment
+duration: 2s
+steps:
+  - at: 500ms
+    action: link_params
+    a: h1
+    b: s1
+    params: delay=5ms,rev_delay=10ms,loss=0
+checks:
+  - type: ping
+    source: h1
+    target: h2
+  - type: latency_max_ms
+    source: h1
+    target: h2
+    max: 120
+    samples: 4</code></pre>
+        <p class="muted">
+          <code>nanonet run</code> deploys, applies timed steps, evaluates checks, writes metadata,
+          topology, stats, link details and per-host diagnostics, then tears down. A failed check
+          exits non-zero.
+        </p>
+
+        <h3>HTTP/JSON daemon</h3>
+<pre><code>sudo "$(command -v nanonet)" serve --listen 127.0.0.1:8080
+
+curl -sS -X POST http://127.0.0.1:8080/labs \
+  -H 'Content-Type: application/yaml' \
+  --data-binary @topology.yaml
+
+curl -sS -X POST http://127.0.0.1:8080/labs/my-lab/exec \
+  -H 'Content-Type: application/json' \
+  -d '{"host":"h1","command":"ping -c 1 10.10.0.2"}'</code></pre>
+        <p class="muted">
+          Labs are owned by the daemon; deleting a lab or stopping the daemon tears down its
+          namespaces, bridges and links. A sample systemd unit is in
+          <code>packaging/nanonet.service</code>.
+        </p>
+      </section>
+
       <section id="how">
         <h2>How it works</h2>
         <ul>
@@ -295,11 +373,11 @@ fn main() -&gt; nanonet::Result&lt;()&gt; {
             <code>IFLA_MASTER</code> or become OVS ports.
           </li>
           <li>
-            <strong>Traffic control:</strong> link parameters are encoded directly as a root
-            <code>netem</code> qdisc (<code>TCA_OPTIONS</code> contains a raw
-            <code>tc_netem_qopt</code> plus latency/jitter/rate/reorder/corrupt attributes).
-            Supports bandwidth, delay, jitter, loss, corruption, reordering and
-            <code>max_queue_size</code>; shaping can be replaced or cleared live.
+            <strong>Traffic control:</strong> bandwidth uses a root HTB qdisc with a leaf class;
+            delay, jitter, loss, corruption, reordering, duplication and queue limits are applied
+            with a netem child qdisc encoded directly via netlink attributes. Parameters can be
+            asymmetric per direction (<code>reverse</code> / <code>rev_*</code>), replaced or
+            cleared live, and GSO/TSO/GRO offload is disabled on link interfaces via ethtool ioctl.
           </li>
           <li>
             <strong>Execution:</strong> host commands use <code>CommandExt::pre_exec</code> to
@@ -309,8 +387,14 @@ fn main() -&gt; nanonet::Result&lt;()&gt; {
           <li>
             <strong>Open vSwitch:</strong> the Rust OVSDB client speaks JSON-RPC over the OVSDB
             Unix socket (framing JSON objects itself) to create/delete bridges, ports and
-            interfaces, set fail modes/STP and attach controllers. Controllers can be standalone,
-            remote targets, or spawned commands probed for readiness.
+            interfaces, set fail modes/STP, configure VLAN tags/trunks and attach controllers.
+            Controllers can be standalone, remote targets, or spawned commands probed for
+            readiness.
+          </li>
+          <li>
+            <strong>Scenarios and daemon:</strong> the scenario runner executes timed topology
+            mutations and assertions and collects artifacts; the HTTP daemon exposes deployment,
+            exec, link changes, scenarios, stats, artifacts and teardown over a small JSON API.
           </li>
           <li>
             <strong>State and cleanup:</strong> a state file is written to <code>/run/nanonet</code>
@@ -332,20 +416,27 @@ fn main() -&gt; nanonet::Result&lt;()&gt; {
         <h2>CLI and REPL reference</h2>
         <table>
           <tbody>
-            <tr><th><code>nanonet up [yaml]</code></th><td>Deploy a YAML topology or <code>--topo spec</code> and open the shell. Options include <code>--switch</code>, <code>--controller</code>, <code>--mac</code>, <code>--arp</code>, <code>--nat</code>, <code>--ipbase</code>, <code>--ipbase6</code>, <code>--prefixlen</code>, <code>--link</code>, <code>--test</code>, <code>--no-repl</code>, <code>--xterm</code>, <code>--clean</code>.</td></tr>
+            <tr><th><code>nanonet up [yaml]</code></th><td>Deploy a YAML topology or <code>--topo spec</code> and open the shell. Options include <code>--topo</code>, <code>--switch</code>, <code>--controller</code>, <code>--mac</code>, <code>--arp</code>, <code>--nat</code>, <code>--ipbase</code>, <code>--ipbase6</code>, <code>--prefixlen</code>, <code>--link</code>, <code>--test</code>, <code>--no-repl</code>, <code>--name</code>, <code>--clean</code>, <code>--noecho</code>, <code>--xterm</code>.</td></tr>
             <tr><th><code>nanonet validate &lt;yaml&gt;</code></th><td>Parse and validate only; no kernel changes or root needed.</td></tr>
             <tr><th><code>nanonet exec &lt;host&gt; -- &lt;cmd&gt;</code></th><td>Run a command in an already-deployed host namespace.</td></tr>
+            <tr><th><code>nanonet run &lt;yaml&gt;</code></th><td>Deploy, optionally run <code>--scenario</code>, write <code>--artifacts</code>, tear down and exit non-zero on failed checks.</td></tr>
+            <tr><th><code>nanonet serve [--listen ADDR]</code></th><td>Run the HTTP/JSON control-plane daemon.</td></tr>
             <tr><th><code>nanonet list</code></th><td>Show running and stale deployments from state files.</td></tr>
             <tr><th><code>nanonet clean [--force]</code></th><td>Remove resources left by an interrupted run.</td></tr>
+            <tr><th><code>nanonet doctor</code></th><td>Check kernel, capabilities, user namespaces, directories, <code>ip_forward</code>, cgroups and optional tools.</td></tr>
+            <tr><th><code>nanonet --rootless &lt;cmd&gt;</code></th><td>Re-exec inside <code>unshare -Urmn</code> with per-UID temporary directories.</td></tr>
           </tbody>
         </table>
         <p class="muted">Selected REPL commands:</p>
-<pre><code>nodes · net · dump · links · intfs · ports · dumpNodeConnections · dumpPorts
+<pre><code>nodes · net · dump · links · intfs · ports · dumpNodeConnections · dumpPorts · stats · metadata
 pingall [timeout] · pingallfull [timeout] · pingpair h1 h2 · iperf h1 h2 [secs] · iperfudp h1 h2 [secs]
-link &lt;n1&gt; &lt;n2&gt; up|down|clear · link &lt;n1&gt; &lt;n2&gt; bw=10,delay=5ms,loss=1
+link &lt;n1&gt; &lt;n2&gt; up|down|clear · link &lt;n1&gt; &lt;n2&gt; bw=10,delay=5ms,rev_delay=25ms,loss=1
+scenario &lt;file&gt; · artifacts &lt;dir&gt;
 &lt;host&gt; &lt;command...&gt; · sendCmd &lt;host&gt; &lt;cmd&gt; · pollOutput &lt;host&gt; · wait
 xterm [host...] · gterm [host...] · tcpdump &lt;host&gt; [args] · waitListening &lt;host&gt; &lt;port&gt;
-ovs-vsctl ... · dpctl show|dump-ports [bridge] · sh &lt;command&gt; · source &lt;file&gt; · time · noecho · exit</code></pre>
+ovs-vsctl show|list-br|list-ports|add-br|del-br|add-port|del-port|set-controller|set-fail-mode
+ovs-vsctl set port &lt;port&gt; tag=10 trunks=10,20 · dpctl show|dump-ports [bridge]
+sh &lt;command&gt; · source &lt;file&gt; · time · noecho · help · exit</code></pre>
       </section>
 
       <section id="limits">
@@ -354,22 +445,23 @@ ovs-vsctl ... · dpctl show|dump-ports [bridge] · sh &lt;command&gt; · source 
           nanonet is early beta software; APIs and YAML fields may change. Current gaps:
         </p>
         <ul>
-          <li>OVS VLAN/tag/trunk configuration and OpenFlow flow manipulation (<code>dpctl dump-flows</code>, <code>ovs-ofctl</code>) are not implemented.</li>
-          <li>Link shaping applies the same parameters to both endpoints; asymmetric shaping, HTB/TBF classes are not implemented (netem rate is used for bandwidth).</li>
-          <li>No CPU cgroups (<code>CPULimitedHost</code>), <code>privateDirs</code>, <code>miniedit</code>, wireless, or Python compatibility layer.</li>
+          <li>OpenFlow flow manipulation (<code>dpctl dump-flows</code>, <code>ovs-ofctl</code>) is not implemented; <code>dpctl show|dump-ports</code> is available.</li>
+          <li>No CPU cgroups (<code>CPULimitedHost</code>), <code>privateDirs</code>, <code>miniedit</code>, wireless emulation, or Python compatibility layer.</li>
           <li>Host commands run on demand via <code>/bin/sh -c</code>; <code>cd</code> and variables do not persist between host commands.</li>
           <li>NAT masquerade needs an installed <code>iptables</code> or <code>nft</code>; without one, the gateway still routes to networks reachable from the root namespace.</li>
+          <li>In <code>--rootless</code> mode, external OVS daemons and root-namespace NAT/forwarding may require real privileges.</li>
         </ul>
         <p class="muted">
           More detail:
-          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/architecture.md">architecture.md</a> and
-          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/compatibility.md">compatibility.md</a>.
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/architecture.md">architecture.md</a>,
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/compatibility.md">compatibility.md</a> and
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/README.md">README.md</a>.
         </p>
       </section>
     </main>
 
     <footer>
-      <span>MIT © 2026 nanonet contributors · early beta (v0.1.2)</span>
+      <span>MIT © 2026 nanonet contributors</span>
       <span>
         <a href="https://github.com/nanonet-project/nanonet">GitHub</a> ·
         <a href="https://github.com/nanonet-project/nanonet/blob/main/README.md">README</a>
