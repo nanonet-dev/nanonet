@@ -23,6 +23,10 @@ pub struct Link {
     pub params: LinkParams,
     /// Shaping for traffic leaving `node_b` (node_b -> node_a).
     pub reverse_params: LinkParams,
+    /// Optional OVS access VLAN tag on the switch endpoint.
+    pub vlan_tag: Option<u16>,
+    /// Optional OVS trunk VLAN list on the switch endpoint.
+    pub vlan_trunks: Vec<u16>,
 }
 
 impl Link {

@@ -128,6 +128,17 @@ impl Switch {
         Ok(())
     }
 
+    /// Configure OVS VLAN tag/trunk membership for an attached port.
+    pub fn set_port_vlan(&self, port: &str, tag: Option<u16>, trunks: &[u16]) -> Result<()> {
+        match self.kind {
+            SwitchKind::OpenvSwitch => ovs::set_port_vlan(port, tag, trunks),
+            SwitchKind::LinuxBridge => Err(Error::Unsupported(
+                "VLAN tag/trunk configuration is currently supported on Open vSwitch switches only"
+                    .into(),
+            )),
+        }
+    }
+
     pub fn delete(&self) -> Result<()> {
         match self.kind {
             SwitchKind::LinuxBridge => Netlink::root()?.delete_link_by_name(self.kernel_name()),

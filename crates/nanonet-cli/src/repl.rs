@@ -614,6 +614,7 @@ fn print_help() {
     println!("  waitListening <host> <port> [timeout]");
     println!("                            wait for a host TCP port to listen");
     println!("  ovs-vsctl <cmd...>        manage OVS bridges via OVSDB");
+    println!("  ovs-vsctl set port <p> tag=<id> trunks=<a,b>");
     println!("  dpctl show|dump-ports     show OVS datapath information");
     println!("  stats                     show interface packet/byte counters");
     println!("  metadata                  show deployment reproducibility metadata");
@@ -754,7 +755,7 @@ fn run_ovs_vsctl(rest: &str) -> Result<()> {
     let args: Vec<&str> = rest.split_whitespace().collect();
     if args.is_empty() {
         return Err(Error::Command(
-            "usage: ovs-vsctl show|list-br|list-ports <br>|add-br <br>|del-br <br>|add-port <br> <port>|del-port <br> <port>|set-controller <br> <target>|del-controller <br>|set-fail-mode <br> <mode>".into(),
+            "usage: ovs-vsctl show|list-br|list-ports <br>|add-br <br>|del-br <br>|add-port <br> <port>|del-port <br> <port>|set-controller <br> <target>|del-controller <br>|set port <port> tag=<id>|set-fail-mode <br> <mode>".into(),
         ));
     }
     match args[0] {
@@ -820,6 +821,51 @@ fn run_ovs_vsctl(rest: &str) -> Result<()> {
             }
             ovs::set_controller(args[1], None)
         }
+        "set" => {
+            // Supported subset: set port <port> tag=<id> trunks=<a,b>
+            if args.len() < 4 || args[1] != "port" {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl set port <port> tag=<id>|trunks=<a,b>".into(),
+                ));
+            }
+            let port = args[2];
+            for assignment in &args[3..] {
+                let Some((key, value)) = assignment.split_once('=') else {
+                    return Err(Error::Command(format!(
+                        "invalid assignment '{assignment}' (expected key=value)"
+                    )));
+                };
+                match key {
+                    "tag" => {
+                        let tag = if matches!(value, "none" | "clear" | "") {
+                            None
+                        } else {
+                            Some(value.parse::<u16>().map_err(|_| {
+                                Error::Command(format!("invalid VLAN tag '{value}'"))
+                            })?)
+                        };
+                        ovs::set_port_tag(port, tag)?;
+                    }
+                    "trunks" => {
+                        let mut trunks = Vec::new();
+                        if !matches!(value, "none" | "clear" | "") {
+                            for item in value.split(',').filter(|item| !item.is_empty()) {
+                                trunks.push(item.parse::<u16>().map_err(|_| {
+                                    Error::Command(format!("invalid trunk VLAN '{item}'"))
+                                })?);
+                            }
+                        }
+                        ovs::set_port_trunks(port, &trunks)?;
+                    }
+                    other => {
+                        return Err(Error::Command(format!(
+                            "unsupported port setting '{other}' (use tag or trunks)"
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
         "set-fail-mode" => {
             if args.len() != 3 {
                 return Err(Error::Command(
@@ -874,8 +920,29 @@ fn print_ovs_show(filter: Option<&str>) -> Result<()> {
         if bridge.stp {
             println!("    stp_enable: true");
         }
-        for port in &bridge.ports {
-            println!("    Port \"{port}\"");
+        for port in &bridge.port_details {
+            match (&port.tag, port.trunks.is_empty()) {
+                (Some(tag), true) => println!("    Port \"{}\" (tag {tag})", port.name),
+                (Some(tag), false) => println!(
+                    "    Port \"{}\" (tag {tag}, trunks {})",
+                    port.name,
+                    port.trunks
+                        .iter()
+                        .map(u16::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                (None, false) => println!(
+                    "    Port \"{}\" (trunks {})",
+                    port.name,
+                    port.trunks
+                        .iter()
+                        .map(u16::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                (None, true) => println!("    Port \"{}\"", port.name),
+            }
         }
     }
     if let Some(filter) = filter

@@ -170,6 +170,34 @@ impl Topology {
         }
     }
 
+    /// Enable or disable forwarding inside a host namespace (router mode).
+    pub fn set_host_forwarding(&mut self, name: &str, forwarding: bool) -> bool {
+        if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
+            host.set_forwarding(forwarding);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Set OVS VLAN tag/trunk configuration for the switch endpoint of a link.
+    pub fn set_link_vlan(
+        &mut self,
+        node_a: &str,
+        node_b: &str,
+        tag: Option<u16>,
+        trunks: &[u16],
+    ) -> bool {
+        let Some(link) = self.links.iter_mut().find(|link| {
+            (link.node_a() == node_a && link.node_b() == node_b)
+                || (link.node_a() == node_b && link.node_b() == node_a)
+        }) else {
+            return false;
+        };
+        link.set_vlan(tag, trunks.to_vec());
+        true
+    }
+
     pub fn set_host_ipv6(&mut self, name: &str, ipv6: IpAddr, prefix_len: u8) -> bool {
         if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
             host.set_ipv6(ipv6);
@@ -413,6 +441,9 @@ impl Topology {
                     if let Some(mac) = mac {
                         host.set_mac(mac);
                     }
+                    if let Some(forwarding) = node.forwarding {
+                        host.set_forwarding(forwarding);
+                    }
                 }
             } else if kind.eq_ignore_ascii_case("switch") {
                 let switch_type = match node
@@ -481,6 +512,26 @@ impl Topology {
                 }
             } else {
                 topo = topo.connect_with_params(&link.node_a, &link.node_b, params);
+            }
+            let trunks = link.vlan_trunks.unwrap_or_default();
+            if let Some(tag) = link.vlan
+                && tag > 4095
+            {
+                topo.record_error(format!(
+                    "link {} <-> {}: vlan tag must be between 0 and 4095",
+                    link.node_a, link.node_b
+                ));
+            } else if trunks.iter().any(|vlan| *vlan > 4095) {
+                topo.record_error(format!(
+                    "link {} <-> {}: vlan_trunks entries must be between 0 and 4095",
+                    link.node_a, link.node_b
+                ));
+            } else if (link.vlan.is_some() || !trunks.is_empty())
+                && let Some(last) = topo.links.last_mut()
+                && last.node_a() == link.node_a
+                && last.node_b() == link.node_b
+            {
+                last.set_vlan(link.vlan, trunks);
             }
         }
 
@@ -852,6 +903,7 @@ struct FileNode {
     subnet_mask: Option<u8>,
     gateway: Option<String>,
     mac: Option<String>,
+    forwarding: Option<bool>,
     switch_type: Option<String>,
     controller: Option<String>,
 }
@@ -871,6 +923,10 @@ struct FileLink {
     reorder: Option<f64>,
     duplicate: Option<f64>,
     max_queue_size: Option<u32>,
+    /// Optional OVS VLAN tag applied to the switch endpoint port.
+    vlan: Option<u16>,
+    /// Optional OVS trunk VLAN list applied to the switch endpoint port.
+    vlan_trunks: Option<Vec<u16>>,
     /// Optional b -> a overrides applied on top of the symmetric fields.
     reverse: Option<FileLinkParams>,
 }
@@ -1466,6 +1522,50 @@ links:
             link.params_for("h2").unwrap().delay,
             Some(Duration::from_millis(25))
         );
+    }
+
+    #[test]
+    fn yaml_parses_router_forwarding_and_ovs_vlan() {
+        let yaml = r#"
+name: router-vlan
+nodes:
+  - name: r1
+    ip: 10.9.0.1
+    forwarding: true
+  - name: s1
+    switch_type: OpenvSwitch
+links:
+  - node_a: r1
+    node_b: s1
+    vlan: 10
+    vlan_trunks: [10, 20]
+"#;
+        let topo = Topology::from_yaml_str(yaml).unwrap().build().unwrap();
+        assert!(topo.hosts()[0].forwarding());
+        let link = &topo.links()[0];
+        assert_eq!(link.vlan_tag(), Some(10));
+        assert_eq!(link.vlan_trunks(), &[10, 20]);
+    }
+
+    #[test]
+    fn yaml_rejects_out_of_range_vlan() {
+        let yaml = r#"
+nodes:
+  - name: h1
+    ip: 10.9.0.1
+  - name: s1
+    switch_type: OpenvSwitch
+links:
+  - node_a: h1
+    node_b: s1
+    vlan: 5000
+"#;
+        let error = Topology::from_yaml_str(yaml)
+            .unwrap()
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("vlan tag"), "{error}");
     }
 
     #[test]

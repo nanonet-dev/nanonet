@@ -235,6 +235,47 @@ fn parse_optional_string(value: &Value) -> Option<String> {
     }
 }
 
+fn parse_optional_u16(value: &Value) -> Option<u16> {
+    if let Some(number) = value.as_u64() {
+        return u16::try_from(number).ok();
+    }
+    None
+}
+
+fn parse_u16_set(value: &Value) -> Vec<u16> {
+    parse_set(value)
+        .iter()
+        .filter_map(|item| item.as_u64())
+        .filter_map(|number| u16::try_from(number).ok())
+        .collect()
+}
+
+fn port_vlan_row(tag: Option<u16>, trunks: &[u16]) -> Result<Value> {
+    if let Some(tag) = tag
+        && tag > 4095
+    {
+        return Err(Error::Config(format!(
+            "OVS VLAN tag {tag} is outside 0-4095"
+        )));
+    }
+    if let Some(invalid) = trunks.iter().find(|vlan| **vlan > 4095) {
+        return Err(Error::Config(format!(
+            "OVS trunk VLAN {invalid} is outside 0-4095"
+        )));
+    }
+    let mut row = Map::new();
+    if let Some(tag) = tag {
+        row.insert("tag".into(), json!(tag));
+    } else {
+        row.insert("tag".into(), set_value(Vec::new()));
+    }
+    row.insert(
+        "trunks".into(),
+        set_value(trunks.iter().map(|vlan| json!(vlan)).collect()),
+    );
+    Ok(Value::Object(row))
+}
+
 fn select(
     db: &mut OvsDb,
     table: &str,
@@ -591,6 +632,84 @@ pub fn remove_port(bridge: &str, port_name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Configure the OVS access VLAN tag and trunk VLAN set on a port.
+///
+/// Pass `tag = None` and an empty `trunks` slice to clear VLAN settings.
+pub fn set_port_vlan(port: &str, tag: Option<u16>, trunks: &[u16]) -> Result<()> {
+    let row = port_vlan_row(tag, trunks)?;
+    let mut db = OvsDb::connect()?;
+    let Some(port_uuid) = find_uuid_by_name(&mut db, "Port", port)? else {
+        return Err(Error::Config(format!("OVS port '{port}' not found")));
+    };
+    let ovs_uuid = open_vswitch_uuid(&mut db)?;
+    db.transact(vec![
+        json!({
+            "op": "update",
+            "table": "Port",
+            "where": where_eq("_uuid", uuid_value(&port_uuid)),
+            "row": row,
+        }),
+        bump_cfg_op(&ovs_uuid),
+    ])?;
+    Ok(())
+}
+
+/// Set only the access VLAN tag of an OVS port, preserving trunk settings is
+/// not required here because callers normally configure both together via
+/// [`set_port_vlan`].
+pub fn set_port_tag(port: &str, tag: Option<u16>) -> Result<()> {
+    if let Some(tag) = tag
+        && tag > 4095
+    {
+        return Err(Error::Config(format!(
+            "OVS VLAN tag {tag} is outside 0-4095"
+        )));
+    }
+    let mut db = OvsDb::connect()?;
+    let Some(port_uuid) = find_uuid_by_name(&mut db, "Port", port)? else {
+        return Err(Error::Config(format!("OVS port '{port}' not found")));
+    };
+    let ovs_uuid = open_vswitch_uuid(&mut db)?;
+    let value = match tag {
+        Some(tag) => json!(tag),
+        None => set_value(Vec::new()),
+    };
+    db.transact(vec![
+        json!({
+            "op": "update",
+            "table": "Port",
+            "where": where_eq("_uuid", uuid_value(&port_uuid)),
+            "row": {"tag": value},
+        }),
+        bump_cfg_op(&ovs_uuid),
+    ])?;
+    Ok(())
+}
+
+/// Set only the allowed trunk VLANs of an OVS port.
+pub fn set_port_trunks(port: &str, trunks: &[u16]) -> Result<()> {
+    if let Some(invalid) = trunks.iter().find(|vlan| **vlan > 4095) {
+        return Err(Error::Config(format!(
+            "OVS trunk VLAN {invalid} is outside 0-4095"
+        )));
+    }
+    let mut db = OvsDb::connect()?;
+    let Some(port_uuid) = find_uuid_by_name(&mut db, "Port", port)? else {
+        return Err(Error::Config(format!("OVS port '{port}' not found")));
+    };
+    let ovs_uuid = open_vswitch_uuid(&mut db)?;
+    db.transact(vec![
+        json!({
+            "op": "update",
+            "table": "Port",
+            "where": where_eq("_uuid", uuid_value(&port_uuid)),
+            "row": {"trunks": set_value(trunks.iter().map(|vlan| json!(vlan)).collect())},
+        }),
+        bump_cfg_op(&ovs_uuid),
+    ])?;
+    Ok(())
+}
+
 fn update_bridge(bridge: &str, row: Value) -> Result<()> {
     let mut db = OvsDb::connect()?;
     let Some(bridge_uuid) = find_uuid_by_name(&mut db, "Bridge", bridge)? else {
@@ -688,9 +807,17 @@ pub fn set_datapath_type(bridge: &str, datapath_type: &str) -> Result<()> {
 }
 
 #[derive(Clone, Debug)]
+pub struct OvsPortInfo {
+    pub name: String,
+    pub tag: Option<u16>,
+    pub trunks: Vec<u16>,
+}
+
+#[derive(Clone, Debug)]
 pub struct OvsBridgeInfo {
     pub name: String,
     pub ports: Vec<String>,
+    pub port_details: Vec<OvsPortInfo>,
     pub controller: Option<String>,
     pub fail_mode: Option<String>,
     pub stp: bool,
@@ -715,13 +842,20 @@ pub fn show() -> Result<Vec<OvsBridgeInfo>> {
         ],
         json!([]),
     )?;
-    let port_rows = select(&mut db, "Port", &["_uuid", "name"], json!([]))?;
-    let port_names: HashMap<String, String> = port_rows
+    let port_rows = select(
+        &mut db,
+        "Port",
+        &["_uuid", "name", "tag", "trunks"],
+        json!([]),
+    )?;
+    let port_info: HashMap<String, OvsPortInfo> = port_rows
         .iter()
         .filter_map(|row| {
             let uuid = row.get("_uuid").and_then(parse_uuid)?;
             let name = row.get("name")?.as_str()?.to_string();
-            Some((uuid, name))
+            let tag = row.get("tag").and_then(parse_optional_u16);
+            let trunks = row.get("trunks").map(parse_u16_set).unwrap_or_default();
+            Some((uuid, OvsPortInfo { name, tag, trunks }))
         })
         .collect();
     let controller_rows = select(&mut db, "Controller", &["_uuid", "target"], json!([]))?;
@@ -737,16 +871,17 @@ pub fn show() -> Result<Vec<OvsBridgeInfo>> {
         .iter()
         .filter_map(|row| {
             let name = row.get("name")?.as_str()?.to_string();
-            let ports = row
+            let port_details: Vec<OvsPortInfo> = row
                 .get("ports")
                 .map(|ports| {
                     parse_set(ports)
                         .iter()
                         .filter_map(parse_uuid)
-                        .filter_map(|uuid| port_names.get(&uuid).cloned())
+                        .filter_map(|uuid| port_info.get(&uuid).cloned())
                         .collect()
                 })
                 .unwrap_or_default();
+            let ports = port_details.iter().map(|port| port.name.clone()).collect();
             let controller = row.get("controller").and_then(|controllers| {
                 parse_set(controllers)
                     .iter()
@@ -756,6 +891,7 @@ pub fn show() -> Result<Vec<OvsBridgeInfo>> {
             Some(OvsBridgeInfo {
                 name,
                 ports,
+                port_details,
                 controller,
                 fail_mode: row.get("fail_mode").and_then(parse_optional_string),
                 stp: row
@@ -792,6 +928,17 @@ mod tests {
             parse_string_list(&json!(["set", ["OpenFlow13", "OpenFlow14"]])),
             vec!["OpenFlow13", "OpenFlow14"]
         );
+    }
+
+    #[test]
+    fn parses_optional_vlan_values() {
+        assert_eq!(parse_optional_u16(&json!(42)), Some(42));
+        assert_eq!(parse_optional_u16(&json!(["set", []])), None);
+        assert_eq!(parse_u16_set(&json!(["set", [10, 20]])), vec![10, 20]);
+        let row = port_vlan_row(Some(10), &[10, 20]).unwrap();
+        assert_eq!(row["tag"], json!(10));
+        assert_eq!(row["trunks"], json!(["set", [10, 20]]));
+        assert!(port_vlan_row(Some(5000), &[]).is_err());
     }
 
     #[test]

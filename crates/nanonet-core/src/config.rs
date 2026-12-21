@@ -128,6 +128,7 @@ pub struct HostConfig {
     subnet_mask6: u8,
     gateway: Option<IpAddr>,
     mac: Option<[u8; 6]>,
+    forwarding: bool,
 }
 
 impl HostConfig {
@@ -140,6 +141,7 @@ impl HostConfig {
             subnet_mask6: 64,
             gateway: None,
             mac: None,
+            forwarding: false,
         }
     }
 
@@ -193,6 +195,15 @@ impl HostConfig {
 
     pub fn set_mac(&mut self, mac: [u8; 6]) {
         self.mac = Some(mac);
+    }
+
+    /// Whether IPv4/IPv6 forwarding is enabled inside the host namespace.
+    pub fn forwarding(&self) -> bool {
+        self.forwarding
+    }
+
+    pub fn set_forwarding(&mut self, forwarding: bool) {
+        self.forwarding = forwarding;
     }
 }
 
@@ -265,6 +276,8 @@ pub struct LinkConfig {
     node_b: String,
     params: LinkParams,
     reverse_params: Option<LinkParams>,
+    vlan_tag: Option<u16>,
+    vlan_trunks: Vec<u16>,
 }
 
 impl LinkConfig {
@@ -274,6 +287,8 @@ impl LinkConfig {
             node_b: node_b.to_string(),
             params,
             reverse_params: None,
+            vlan_tag: None,
+            vlan_trunks: Vec::new(),
         }
     }
 
@@ -288,6 +303,8 @@ impl LinkConfig {
             node_b: node_b.to_string(),
             params,
             reverse_params: Some(reverse_params),
+            vlan_tag: None,
+            vlan_trunks: Vec::new(),
         }
     }
 
@@ -338,6 +355,21 @@ impl LinkConfig {
 
     pub fn clear_reverse_params(&mut self) {
         self.reverse_params = None;
+    }
+
+    /// Optional OVS access VLAN tag for the switch endpoint of this link.
+    pub fn vlan_tag(&self) -> Option<u16> {
+        self.vlan_tag
+    }
+
+    /// Optional OVS trunk VLAN list for the switch endpoint of this link.
+    pub fn vlan_trunks(&self) -> &[u16] {
+        &self.vlan_trunks
+    }
+
+    pub fn set_vlan(&mut self, tag: Option<u16>, trunks: Vec<u16>) {
+        self.vlan_tag = tag;
+        self.vlan_trunks = trunks;
     }
 }
 

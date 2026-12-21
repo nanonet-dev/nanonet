@@ -23,6 +23,7 @@ This document tracks nanonet feature coverage.
 | Host IP / CIDR / subnet mask | Supported | IPv4 and explicit IPv6 |
 | IPv6 auto-allocation | Supported | `ipbase6` |
 | Host gateway / default route | Supported | `gateway` field / `add_default_route` |
+| Host forwarding / router mode | Supported | `forwarding: true` enables IPv4/IPv6 forwarding in the namespace |
 | Host MAC | Supported | Per-host `mac` field; `--mac` sequential policy |
 | Static ARP/NDP | Supported | `--arp` / `with_static_arp(true)` |
 | Host commands / shell | Supported | `/bin/sh -c`, `setns` |
@@ -33,7 +34,7 @@ This document tracks nanonet feature coverage.
 | Linux bridge switch | Supported | Default backend |
 | Open vSwitch switch | Supported | Native OVSDB JSON-RPC |
 | OVS fail mode / STP / controller | Supported | via OVSDB and REPL |
-| OVS VLAN/tag/trunk configuration | Not implemented | |
+| OVS VLAN/tag/trunk configuration | Supported | YAML `vlan` / `vlan_trunks`, `ovs::set_port_vlan`, REPL `ovs-vsctl set port` |
 | Controllers (standalone/none/remote) | Supported | Fail mode standalone/secure |
 | Spawned external controller process | Supported | Readiness probe + teardown |
 | OpenFlow flow control (`ovs-ofctl`, `dpctl dump-flows`) | Not implemented | `dpctl show/dump-ports` covers bridge info |

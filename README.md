@@ -209,6 +209,7 @@ Host fields:
 | `subnet_mask` | No | Prefix length (default `8`); also used for IPv6 when `ipv6` is set |
 | `gateway` | No | Default gateway address |
 | `mac` | No | Explicit MAC address (applied to the first interface) |
+| `forwarding` | No | Enable IPv4/IPv6 forwarding inside the namespace (router mode, default `false`) |
 
 Switch fields:
 
@@ -234,6 +235,8 @@ Link fields:
 | `reorder` | No | Packet reordering percentage; requires `delay` |
 | `max_queue_size` | No | netem queue limit in packets (default `1000`) |
 | `reverse` | No | Optional map of `bw`, `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `duplicate`, `max_queue_size` overriding the `node_b -> node_a` direction |
+| `vlan` | No | OVS access VLAN tag (0-4095) on the switch endpoint |
+| `vlan_trunks` | No | OVS trunk VLAN list on the switch endpoint |
 
 A qdisc on an endpoint shapes traffic leaving that endpoint. `node_a -> node_b`
 uses the top-level fields and `node_b -> node_a` uses `reverse` fields (or the
@@ -306,6 +309,7 @@ nanonet --rootless <command>           Re-exec inside an unprivileged user names
 | `tcpdump <host> [args...]` | Run tcpdump inside a host namespace |
 | `waitListening <host> <port> [timeout]` | Wait for a host TCP port to listen |
 | `ovs-vsctl show\|list-br\|list-ports\|add-br\|del-br\|add-port\|del-port\|set-controller\|del-controller\|set-fail-mode` | Manage OVS through OVSDB |
+| `ovs-vsctl set port <port> tag=<id> trunks=<a,b>` | Configure OVS VLAN tag/trunks |
 | `dpctl show\|dump-ports [bridge]` | Show OVS bridge information |
 | `sh <command...>` | Run a command in the root namespace |
 | `source <file>` | Execute a list of REPL commands |
@@ -474,6 +478,15 @@ a reproducible artifact directory with metadata, topology, per-interface
 counters and host diagnostics. See [`docs/experiments.md`](docs/experiments.md)
 and [`examples/scenario.yaml`](examples/scenario.yaml).
 
+### VLANs, routers and IPv6
+
+- OVS switch ports support access VLAN tags (`vlan`) and trunk VLAN lists
+  (`vlan_trunks`) in YAML, via `Topology::set_link_vlan`, `Switch::set_port_vlan`
+  and the REPL `ovs-vsctl set port <port> tag=10 trunks=10,20`.
+- Any host can be turned into a router with `forwarding: true` (or
+  `Topology::set_host_forwarding`); `Host::add_address_to_interface` assigns
+  addresses to additional interfaces inside the namespace.
+
 ### IPv6, MAC/ARP, NAT and state
 
 - IPv6 auto-allocation from `ipbase6`; explicit IPv6 addresses and gateways supported.
@@ -541,16 +554,16 @@ the root namespace that have return routes.
 See [`docs/compatibility.md`](docs/compatibility.md) for the detailed feature
 matrix. Highlights:
 
-- Linux bridges and Open vSwitch (via native OVSDB) are supported; OVS VLAN/tag/trunk
-  configuration is not exposed yet.
+- Linux bridges and Open vSwitch (via native OVSDB) are supported, including OVS
+  access VLAN tags and trunk VLAN lists.
 - Controllers: standalone, remote target and spawned process; `dpctl dump-flows` and
   `ovs-ofctl` flow manipulation are not implemented yet.
 - IPv4 and IPv6 automatic addressing are supported; IPv6 gateway/NAT masquerade is
   limited to explicit configuration.
 - No persistent per-host shell (`cd`/variables do not survive between host commands).
 - No CPU cgroups, `privateDirs`, GUI topology editor, or wireless/radio support.
-- Routers/default routes can be configured per host via `gateway`; dynamic routing
-  protocols are not built in.
+- Routers/default routes can be configured per host via `gateway` and
+  `forwarding`; dynamic routing protocols are not built in.
 - Bandwidth shaping and per-direction/asymmetric link parameters are supported.
   See [`docs/measurement.md`](docs/measurement.md) for shaping semantics and
   measurement tests.

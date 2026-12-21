@@ -60,6 +60,7 @@ pub struct Host {
     subnet_mask6: u8,
     gateway: Option<IpAddr>,
     configured_mac: Option<[u8; 6]>,
+    forwarding: bool,
     interfaces: Vec<Interface>,
 }
 
@@ -80,6 +81,7 @@ impl Host {
             subnet_mask6: config.subnet_mask6(),
             gateway: config.gateway(),
             configured_mac: config.mac(),
+            forwarding: config.forwarding(),
             interfaces: Vec::new(),
         }
     }
@@ -122,6 +124,10 @@ impl Host {
 
     pub fn configured_mac(&self) -> Option<[u8; 6]> {
         self.configured_mac
+    }
+
+    pub fn forwarding(&self) -> bool {
+        self.forwarding
     }
 
     pub fn interfaces(&self) -> &[Interface] {
@@ -174,7 +180,31 @@ impl Host {
                 netlink.add_default_route(gateway)?;
             }
         }
+        if self.forwarding {
+            let output = self.output_shell(
+                "echo 1 > /proc/sys/net/ipv4/ip_forward &&                  (echo 1 > /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null || true)",
+            )?;
+            if !output.status.success() {
+                return Err(Error::Command(format!(
+                    "failed to enable forwarding in host '{}': {}",
+                    self.name,
+                    String::from_utf8_lossy(&output.stderr)
+                )));
+            }
+        }
         Ok(())
+    }
+
+    /// Assign an IPv4/IPv6 address to an additional interface inside the host.
+    pub fn add_address_to_interface(
+        &self,
+        iface: &str,
+        address: IpAddr,
+        prefix_len: u8,
+    ) -> Result<()> {
+        let netlink = Netlink::in_namespace(Some(&self.namespace))?;
+        let index = netlink.require_link_index(iface)?;
+        netlink.add_address(index, address, prefix_len)
     }
 
     /// Add a static neighbour entry for `target` on this host's first

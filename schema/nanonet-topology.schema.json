@@ -33,6 +33,7 @@
         "subnet_mask": { "type": "integer", "minimum": 1, "maximum": 128 },
         "gateway": { "type": "string" },
         "mac": { "type": "string" },
+        "forwarding": { "type": "boolean", "description": "Enable IPv4/IPv6 forwarding (router mode)" },
         "switch_type": { "enum": ["LinuxBridge", "OpenvSwitch", "linux_bridge", "openvswitch", "ovs"] },
         "controller": { "type": "string" }
       }
@@ -69,6 +70,12 @@
         "reorder": { "type": "number", "minimum": 0, "maximum": 100 },
         "duplicate": { "type": "number", "minimum": 0, "maximum": 100 },
         "max_queue_size": { "type": "integer", "minimum": 1 },
+        "vlan": { "type": "integer", "minimum": 0, "maximum": 4095, "description": "OVS access VLAN tag on the switch endpoint" },
+        "vlan_trunks": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 4095 },
+          "description": "OVS trunk VLAN list on the switch endpoint"
+        },
         "reverse": { "$ref": "#/$defs/link_params" }
       }
     }

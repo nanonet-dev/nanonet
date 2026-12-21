@@ -16,11 +16,12 @@
   should own it; the namespace guard is released immediately after socket creation
   because the socket remains bound to its namespace. Supports links, addresses,
   routes, neighbours and netem qdiscs.
-- `runtime/host.rs` — host namespace, loopback/address/IPv6/gateway configuration,
-  command execution and background processes via `setns`, terminal/program spawning,
-  TCP port readiness polling.
+- `runtime/host.rs` — host namespace, loopback/address/IPv6/gateway/forwarding
+  configuration, additional interface addresses, command execution and background
+  processes via `setns`, terminal/program spawning, TCP port readiness polling and
+  interface counters.
 - `runtime/switch.rs` — unified `Switch` abstraction with `SwitchKind::LinuxBridge`
-  and `SwitchKind::OpenVSwitch`.
+  and `SwitchKind::OpenVSwitch`, including OVS port VLAN tag/trunk config.
 - `runtime/ovs.rs` — native OVSDB JSON-RPC client over the Unix socket with stream
   JSON framing, transactions for bridges/ports/interfaces/controllers, fail mode,
   STP and datapath type. No `ovs-vsctl`/`ovs-ofctl` subprocesses.

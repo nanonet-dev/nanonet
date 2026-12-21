@@ -234,6 +234,29 @@ fn openvswitch_deploys_with_private_ovsdb_when_available() {
     let ovs = dir.join("ovs");
     let netns = dir.join("netns");
     let run = dir.join("run");
+    let vlan_yaml = dir.join("vlan.yaml");
+    fs::write(
+        &vlan_yaml,
+        r#"
+name: vlan-test
+ipbase: 10.50.0.0/24
+nodes:
+  - name: h1
+    ip: 10.50.0.1
+  - name: h2
+    ip: 10.50.0.2
+  - name: s1
+    switch_type: OpenvSwitch
+links:
+  - node_a: h1
+    node_b: s1
+    vlan: 10
+  - node_a: h2
+    node_b: s1
+    vlan_trunks: [10, 20]
+"#,
+    )
+    .unwrap();
     let script = format!(
         r#"
 set -e
@@ -246,7 +269,9 @@ sleep 0.4
 "{vswitchd}" unix:"{ovs}/db.sock" --pidfile="{ovs}/vswitchd.pid" --unixctl="{ovs}/vswitchd.ctl" --no-chdir --detach >"{ovs}/vswitchd.log" 2>&1
 sleep 0.5
 NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,2 --switch ovs --test pingall
+NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,1 --switch ovs --controller remote,ip=127.0.0.1,6653 --no-repl 2>/dev/null || \
 NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,1 --switch ovs --controller remote,ip=127.0.0.1,port=6653 --no-repl
+printf 'ovs-vsctl show\nexit\n' | NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up "{vlan}" 
 "#,
         ovs = ovs.display(),
         schema = schema.display(),
@@ -254,6 +279,7 @@ NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/d
         vswitchd = ovs_vswitchd.display(),
         netns = netns.display(),
         run = run.display(),
+        vlan = vlan_yaml.display(),
         bin = bin(),
     );
     let output = Command::new("unshare")
@@ -267,6 +293,8 @@ NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/d
         "stdout: {stdout}\nstderr: {stderr}"
     );
     assert!(stdout.contains("1/1 passed"), "{stdout}");
+    assert!(stdout.contains("(tag 10)"), "{stdout}");
+    assert!(stdout.contains("(trunks 10,20)"), "{stdout}");
     assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
     assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
     let _ = fs::remove_dir_all(dir);

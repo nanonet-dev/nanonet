@@ -98,6 +98,41 @@ fn concurrent_labs_with_same_node_names_are_isolated() {
 
 #[test]
 #[ignore]
+fn router_forwarding_is_enabled_inside_host_namespace() {
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let mut topology = Topology::new()
+        .with_name("router-forwarding")
+        .with_ipbase("10.58.0.0/24")
+        .add_host("r1", "10.58.0.1", 24)
+        .add_host("h1", "10.58.0.2", 24)
+        .add_switch("s1", SwitchType::LinuxBridge)
+        .connect("r1", "s1")
+        .connect("h1", "s1");
+    assert!(topology.set_host_forwarding("r1", true));
+    let topology = topology.build().unwrap();
+    let runtime = Runtime::deploy(topology).unwrap();
+    let forwarding = runtime
+        .host("r1")
+        .unwrap()
+        .output_shell("cat /proc/sys/net/ipv4/ip_forward")
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&forwarding.stdout).trim(), "1");
+    let host_value = runtime
+        .host("h1")
+        .unwrap()
+        .output_shell("cat /proc/sys/net/ipv4/ip_forward")
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&host_value.stdout).trim(), "0");
+    drop(runtime);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
 fn teardown_kills_processes_running_inside_namespaces() {
     let root = temp_root();
     // SAFETY: this test runs alone under the `--ignored` filter.

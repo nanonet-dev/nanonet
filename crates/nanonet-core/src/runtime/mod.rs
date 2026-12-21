@@ -297,6 +297,37 @@ impl Runtime {
             self.configure_link_endpoint(&endpoint_a, &params_a, &root, &mut next_mac)?;
             self.configure_link_endpoint(&endpoint_b, &params_b, &root, &mut next_mac)?;
 
+            let vlan_tag = config.vlan_tag();
+            let vlan_trunks = config.vlan_trunks().to_vec();
+            if vlan_tag.is_some() || !vlan_trunks.is_empty() {
+                let (switch_name, port) = match (kind_a, kind_b) {
+                    (NodeKind::Switch, NodeKind::Host) => (config.node_a(), iface_a.as_str()),
+                    (NodeKind::Host, NodeKind::Switch) => (config.node_b(), iface_b.as_str()),
+                    (NodeKind::Switch, NodeKind::Switch) => {
+                        return Err(Error::Config(format!(
+                            "link {} <-> {}: VLAN configuration requires a host/switch link",
+                            config.node_a(),
+                            config.node_b()
+                        )));
+                    }
+                    (NodeKind::Host, NodeKind::Host) => {
+                        return Err(Error::Config(format!(
+                            "link {} <-> {}: VLAN configuration requires an OVS switch endpoint",
+                            config.node_a(),
+                            config.node_b()
+                        )));
+                    }
+                };
+                let switch = self
+                    .bridges
+                    .iter()
+                    .find(|s| s.name() == switch_name)
+                    .ok_or_else(|| {
+                        Error::Config(format!("switch '{switch_name}' is not deployed"))
+                    })?;
+                switch.set_port_vlan(port, vlan_tag, &vlan_trunks)?;
+            }
+
             self.links.push(Link {
                 node_a: config.node_a().to_string(),
                 node_b: config.node_b().to_string(),
@@ -308,6 +339,8 @@ impl Runtime {
                 port_b,
                 params: params_a,
                 reverse_params: params_b,
+                vlan_tag,
+                vlan_trunks,
             });
         }
 
@@ -888,6 +921,8 @@ impl Runtime {
                 "iface_b": link.iface_b,
                 "a_to_b": format!("{:?}", link.params),
                 "b_to_a": format!("{:?}", link.reverse_params),
+                "vlan_tag": link.vlan_tag,
+                "vlan_trunks": link.vlan_trunks,
             })).collect::<Vec<_>>(),
         });
         write_json(&dir.join("topology.json"), &topology_json)?;
