@@ -11,6 +11,7 @@ use nanonet::topology::{Topology, parse_link_params};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use tracing_subscriber::EnvFilter;
 
+mod daemon;
 mod repl;
 
 #[derive(Parser)]
@@ -20,6 +21,9 @@ mod repl;
     about = "Native Rust network emulator with an interactive shell"
 )]
 struct Cli {
+    /// Re-exec inside an unprivileged user namespace with default temp directories.
+    #[arg(long, global = true)]
+    rootless: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -51,6 +55,14 @@ enum Command {
     },
     /// Deploy a topology, optionally run a scenario, collect artifacts and tear down.
     Run(RunArgs),
+    /// Run the HTTP/JSON control-plane daemon.
+    Serve {
+        /// Address to listen on, e.g. 127.0.0.1:8080.
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: String,
+    },
+    /// Check kernel, capabilities, namespace and tool prerequisites.
+    Doctor,
 }
 
 #[derive(Parser)]
@@ -168,6 +180,9 @@ fn run() -> nanonet::Result<()> {
     }
 
     let cli = Cli::parse();
+    if cli.rootless && std::env::var_os("NANONET_ROOTLESS").is_none() {
+        return reexec_rootless();
+    }
     match cli.command {
         Some(Command::Up(args)) => command_up(args, &shutdown),
         Some(Command::Validate { topology }) => command_validate(&topology),
@@ -175,6 +190,8 @@ fn run() -> nanonet::Result<()> {
         Some(Command::Clean { force }) => command_clean(force),
         Some(Command::Exec { host, command }) => command_exec(&host, &command),
         Some(Command::Run(args)) => command_run(args),
+        Some(Command::Serve { listen }) => daemon::serve(&listen, &shutdown),
+        Some(Command::Doctor) => command_doctor(),
         None => {
             use clap::CommandFactory;
             Cli::command().print_help()?;
@@ -182,6 +199,215 @@ fn run() -> nanonet::Result<()> {
             Ok(())
         }
     }
+}
+
+fn reexec_rootless() -> nanonet::Result<()> {
+    let executable = std::env::current_exe()?;
+    let args: Vec<std::ffi::OsString> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| arg != "--rootless")
+        .collect();
+    let uid = unsafe { libc::geteuid() };
+    let base = std::env::temp_dir().join(format!("nanonet-{uid}"));
+    let mut command = std::process::Command::new("unshare");
+    command
+        .args(["-Urmn", "--"])
+        .arg(&executable)
+        .args(&args)
+        .env("NANONET_ROOTLESS", "1");
+    if std::env::var_os("NANONET_NETNS_DIR").is_none() {
+        command.env("NANONET_NETNS_DIR", base.join("netns"));
+    }
+    if std::env::var_os("NANONET_RUN_DIR").is_none() {
+        command.env("NANONET_RUN_DIR", base.join("run"));
+    }
+    let status = command.status().map_err(|error| {
+        nanonet::Error::Command(format!(
+            "cannot start rootless user namespace via unshare: {error}"
+        ))
+    })?;
+    if !status.success() {
+        return Err(nanonet::Error::Command(format!(
+            "rootless namespace command failed with {status}"
+        )));
+    }
+    Ok(())
+}
+
+fn command_doctor() -> nanonet::Result<()> {
+    let mut failures = 0usize;
+    let mut warnings = 0usize;
+    let report = |level: &str, message: &str| {
+        println!("[{level}] {message}");
+    };
+
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+    report("ok", &format!("kernel release {kernel}"));
+
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let capabilities = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .and_then(|value| u64::from_str_radix(value.trim(), 16).ok())
+        .unwrap_or(0);
+    let net_admin = capabilities & (1u64 << 12) != 0;
+    let sys_admin = capabilities & (1u64 << 21) != 0;
+    let euid = unsafe { libc::geteuid() };
+    if net_admin && sys_admin {
+        report("ok", "CAP_NET_ADMIN and CAP_SYS_ADMIN are available");
+    } else if euid == 0 {
+        report("warn", "running as root but capabilities look restricted");
+        warnings += 1;
+    } else {
+        report(
+            "warn",
+            "not running with CAP_NET_ADMIN/CAP_SYS_ADMIN (use sudo or --rootless)",
+        );
+        warnings += 1;
+    }
+
+    let max_user_ns = std::fs::read_to_string("/proc/sys/user/max_user_namespaces")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let rootless_probe = std::process::Command::new("unshare")
+        .args(["-Urn", "true"])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if rootless_probe {
+        report("ok", "unprivileged user/network namespaces are available");
+    } else {
+        let message =
+            format!("unprivileged user namespaces unavailable (max_user_namespaces={max_user_ns})");
+        if net_admin && sys_admin {
+            report("warn", &message);
+            warnings += 1;
+        } else {
+            report("fail", &message);
+            failures += 1;
+        }
+    }
+
+    let netns_dir = std::env::var_os("NANONET_NETNS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/run/netns"));
+    match probe_directory(&netns_dir) {
+        Ok(()) => report(
+            "ok",
+            &format!("namespace directory writable: {}", netns_dir.display()),
+        ),
+        Err(error) => {
+            let level = if rootless_probe { "warn" } else { "fail" };
+            report(
+                level,
+                &format!(
+                    "namespace directory {} not writable: {error}",
+                    netns_dir.display()
+                ),
+            );
+            if rootless_probe {
+                warnings += 1;
+            } else {
+                failures += 1;
+            }
+        }
+    }
+    let run_dir = std::env::var_os("NANONET_RUN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/run/nanonet"));
+    match probe_directory(&run_dir) {
+        Ok(()) => report(
+            "ok",
+            &format!("state directory writable: {}", run_dir.display()),
+        ),
+        Err(error) => {
+            report(
+                "warn",
+                &format!(
+                    "state directory {} not writable: {error}",
+                    run_dir.display()
+                ),
+            );
+            warnings += 1;
+        }
+    }
+
+    match std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward") {
+        Ok(value) => report("ok", &format!("ip_forward currently {}", value.trim())),
+        Err(error) => {
+            report("warn", &format!("cannot read ip_forward: {error}"));
+            warnings += 1;
+        }
+    }
+    if std::path::Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
+        let controllers =
+            std::fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
+        report(
+            "ok",
+            &format!("cgroup v2 mounted (controllers: {})", controllers.trim()),
+        );
+    } else {
+        report("warn", "cgroup v2 controllers not detected");
+        warnings += 1;
+    }
+
+    for tool in [
+        "ping",
+        "iperf",
+        "iperf3",
+        "tcpdump",
+        "ovsdb-server",
+        "ovs-vswitchd",
+        "xterm",
+        "iptables",
+        "nft",
+    ] {
+        let present = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("command -v {tool} >/dev/null 2>&1")])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if present {
+            report("ok", &format!("optional tool available: {tool}"));
+        } else {
+            report("warn", &format!("optional tool missing: {tool}"));
+            warnings += 1;
+        }
+    }
+    let ovs_socket = std::env::var_os("NANONET_OVS_DB_SOCK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/run/openvswitch/db.sock"));
+    if ovs_socket.exists() {
+        report(
+            "ok",
+            &format!("OVSDB socket found: {}", ovs_socket.display()),
+        );
+    } else {
+        report(
+            "warn",
+            &format!("OVSDB socket not found: {}", ovs_socket.display()),
+        );
+        warnings += 1;
+    }
+
+    println!("*** doctor summary: {failures} failure(s), {warnings} warning(s)");
+    if failures > 0 {
+        return Err(nanonet::Error::Command(
+            "doctor found blocking issues".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn probe_directory(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let probe = dir.join(format!(".nanonet-doctor-{}", std::process::id()));
+    std::fs::write(&probe, b"probe")?;
+    std::fs::remove_file(probe)?;
+    Ok(())
 }
 
 fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {

@@ -38,7 +38,7 @@
 - `experiment.rs` — timed scenario parsing/execution, structured checks,
   metadata and artifact collection.
 - `nanonet-cli` — `clap` commands, signal handling, `ovs-vsctl`/`dpctl` subset,
-  monitoring commands and the interactive shell.
+  `run`/`serve`/`doctor`, monitoring commands and the interactive shell.
 
 ## Deploy lifecycle
 

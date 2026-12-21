@@ -250,6 +250,10 @@ nanonet list                           Show running and stale topologies
 nanonet clean [--force]                Remove resources left by a crash
 nanonet run <TOPOLOGY.yaml> [--scenario scenario.yaml] [--artifacts dir]
                                        Deploy, run checks, collect artifacts, tear down
+nanonet serve [--listen 127.0.0.1:8080]
+                                       Run the HTTP/JSON control-plane daemon
+nanonet doctor                         Check kernel, capabilities and tools
+nanonet --rootless <command>           Re-exec inside an unprivileged user namespace
 ```
 
 `nanonet up` options:
@@ -448,6 +452,19 @@ are applied with a **netem** leaf (`TCA_OPTIONS` encoded directly, with no `tc`
 subprocess). GSO/TSO/GRO offloads are disabled on link interfaces so shaping is
 not bypassed by segmentation offload. Link shaping can be replaced or cleared at
 runtime (`set_link_params`, `set_link_params_directional` / REPL `link ... clear`).
+
+### Daemon, packaging and operations
+
+- `nanonet serve --listen 127.0.0.1:8080` exposes a JSON HTTP API for deploying
+  labs, executing commands, changing links, running scenarios, collecting
+  artifacts and tearing down; see [`docs/daemon.md`](docs/daemon.md).
+- `nanonet doctor` checks capabilities, user namespaces, directories, cgroup v2
+  and optional tools with actionable output.
+- `--rootless` re-executes inside `unshare -Urmn` with per-UID temporary
+  directories. See [`docs/operations.md`](docs/operations.md) for rootless use,
+  container build, systemd unit and CI.
+- [`schema/nanonet-topology.schema.json`](schema/nanonet-topology.schema.json)
+  provides editor/CI schema validation for YAML topologies.
 
 ### Experiments and observability
 

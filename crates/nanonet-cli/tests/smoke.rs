@@ -421,3 +421,98 @@ checks:
     assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn doctor_reports_environment() {
+    let output = Command::new(bin())
+        .arg("doctor")
+        .output()
+        .expect("run nanonet doctor");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() || stdout.contains("[fail]"),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("kernel release"), "{stdout}");
+    assert!(stdout.contains("doctor summary"), "{stdout}");
+}
+
+#[test]
+fn rootless_flag_reexecs_inside_user_namespace() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let dir = temp_dir("rootless");
+    let artifacts = dir.join("artifacts");
+    let output = Command::new(bin())
+        .arg("--rootless")
+        .arg("run")
+        .arg(example_topology())
+        .arg("--artifacts")
+        .arg(&artifacts)
+        .output()
+        .expect("run rootless nanonet");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(artifacts.join("metadata.json").is_file());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn daemon_health_and_bad_topology_errors() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+
+    let mut child = Command::new(bin())
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn daemon");
+    let stdout = child.stdout.take().expect("daemon stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        reader.read_line(&mut line).expect("read daemon banner");
+        if line.contains("listening on http://") {
+            break;
+        }
+        assert!(!line.is_empty(), "daemon exited without banner");
+    }
+    let address = line
+        .split("http://")
+        .nth(1)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut stream = TcpStream::connect(&address).expect("connect to daemon");
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("\"status\":\"ok\""), "{response}");
+
+    let body = "not: [a valid topology";
+    let mut stream = TcpStream::connect(&address).expect("connect to daemon");
+    write!(
+        stream,
+        "POST /labs HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    let _ = child.kill();
+    let _ = child.wait();
+}

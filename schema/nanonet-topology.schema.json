@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nanonet-project.github.io/nanonet-topology.schema.json",
+  "title": "nanonet topology",
+  "type": "object",
+  "required": ["nodes"],
+  "properties": {
+    "name": { "type": "string" },
+    "ipbase": { "type": "string", "description": "IPv4 CIDR for automatic host allocation" },
+    "ipbase6": { "type": "string", "description": "IPv6 CIDR for automatic host allocation" },
+    "arp": { "type": "boolean" },
+    "nat": { "type": "boolean" },
+    "controller": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "links": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/link" }
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "enum": ["Host", "Switch", "host", "switch"] },
+        "ip": { "type": "string" },
+        "ipv6": { "type": "string" },
+        "subnet_mask": { "type": "integer", "minimum": 1, "maximum": 128 },
+        "gateway": { "type": "string" },
+        "mac": { "type": "string" },
+        "switch_type": { "enum": ["LinuxBridge", "OpenvSwitch", "linux_bridge", "openvswitch", "ovs"] },
+        "controller": { "type": "string" }
+      }
+    },
+    "link_params": {
+      "type": "object",
+      "properties": {
+        "bw": { "type": "number", "exclusiveMinimum": 0 },
+        "bandwidth": { "type": "number", "exclusiveMinimum": 0 },
+        "delay": { "type": "string" },
+        "jitter": { "type": "string" },
+        "loss": { "type": "number", "minimum": 0, "maximum": 100 },
+        "corrupt": { "type": "number", "minimum": 0, "maximum": 100 },
+        "reorder": { "type": "number", "minimum": 0, "maximum": 100 },
+        "duplicate": { "type": "number", "minimum": 0, "maximum": 100 },
+        "max_queue_size": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "required": ["node_a", "node_b"],
+      "properties": {
+        "node_a": { "type": "string", "description": "Alias: a" },
+        "node_b": { "type": "string", "description": "Alias: b" },
+        "a": { "type": "string" },
+        "b": { "type": "string" },
+        "bw": { "type": "number", "exclusiveMinimum": 0 },
+        "bandwidth": { "type": "number", "exclusiveMinimum": 0 },
+        "delay": { "type": "string" },
+        "jitter": { "type": "string" },
+        "loss": { "type": "number", "minimum": 0, "maximum": 100 },
+        "corrupt": { "type": "number", "minimum": 0, "maximum": 100 },
+        "reorder": { "type": "number", "minimum": 0, "maximum": 100 },
+        "duplicate": { "type": "number", "minimum": 0, "maximum": 100 },
+        "max_queue_size": { "type": "integer", "minimum": 1 },
+        "reverse": { "$ref": "#/$defs/link_params" }
+      }
+    }
+  }
+}
