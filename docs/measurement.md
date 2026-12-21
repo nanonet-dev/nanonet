@@ -53,7 +53,9 @@ The suite includes:
 - `asymmetric_delay_sums_both_directions`: verifies 5 ms / 35 ms directional
   delays yield roughly 40 ms RTT;
 - `bandwidth_shaping_is_within_tolerance`: verifies an iperf flow on a 20 Mbps
-  link stays within a tolerance band.
+  HTB link stays within a tolerance band;
+- `bandwidth_and_delay_shaping_compose`: verifies an HTB class with a netem
+  leaf applies both rate and latency.
 
 For small delay values, expect scheduling and loopback noise of a few
 milliseconds. For bandwidth tests, keep tolerances loose enough for CPU load

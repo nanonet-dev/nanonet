@@ -43,14 +43,15 @@ This document tracks nanonet feature coverage.
 | Feature | Status | Notes |
 |---|---|---|
 | veth link pairs | Supported | `<node>-eth<port>` naming |
-| Bandwidth | Supported | netem rate (`bw` Mbps) |
+| Bandwidth | Supported | HTB class rate (`bw` Mbps) |
 | Delay / jitter | Supported | 64-bit nanosecond attributes |
-| Loss / corrupt / reorder | Supported | Percentage values |
+| Loss / corrupt / reorder / duplicate | Supported | Percentage values |
 | Queue limit | Supported | `max_queue_size` |
+| Offload control | Supported | GSO/TSO/GRO disabled on link interfaces via ethtool ioctl |
 | Runtime link up/down | Supported | `link n1 n2 up\|down` |
 | Runtime link reconfiguration / clear | Supported | `link n1 n2 key=value,...` / `clear` |
-| Per-direction asymmetric shaping | Not implemented | Params apply to both endpoints |
-| HTB/TBF classes | Not implemented | netem rate is used instead |
+| Per-direction asymmetric shaping | Supported | `reverse` map in YAML / `rev_*` keys / `set_link_params_directional` |
+| HTB shaping | Supported | Root HTB qdisc + leaf class, netem leaf under the class |
 
 ## Addressing, NAT and lifecycle
 

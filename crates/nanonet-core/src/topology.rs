@@ -452,6 +452,7 @@ impl Topology {
                 loss: link.loss,
                 corrupt: link.corrupt,
                 reorder: link.reorder,
+                duplicate: link.duplicate,
                 max_queue_size: link.max_queue_size,
             };
             let params = match forward.clone().into_params() {
@@ -806,6 +807,7 @@ pub(crate) fn validate_link_params(params: &LinkParams) -> std::result::Result<(
         ("loss", params.loss),
         ("corrupt", params.corrupt),
         ("reorder", params.reorder),
+        ("duplicate", params.duplicate),
     ] {
         if let Some(value) = value
             && (!value.is_finite() || !(0.0..=100.0).contains(&value))
@@ -867,6 +869,7 @@ struct FileLink {
     loss: Option<f64>,
     corrupt: Option<f64>,
     reorder: Option<f64>,
+    duplicate: Option<f64>,
     max_queue_size: Option<u32>,
     /// Optional b -> a overrides applied on top of the symmetric fields.
     reverse: Option<FileLinkParams>,
@@ -881,6 +884,7 @@ struct FileLinkParams {
     loss: Option<f64>,
     corrupt: Option<f64>,
     reorder: Option<f64>,
+    duplicate: Option<f64>,
     max_queue_size: Option<u32>,
 }
 
@@ -901,6 +905,7 @@ impl FileLinkParams {
             ("loss", self.loss),
             ("corrupt", self.corrupt),
             ("reorder", self.reorder),
+            ("duplicate", self.duplicate),
         ] {
             if let Some(value) = value
                 && (!value.is_finite() || !(0.0..=100.0).contains(&value))
@@ -925,6 +930,7 @@ impl FileLinkParams {
             loss: self.loss,
             corrupt: self.corrupt,
             reorder: self.reorder,
+            duplicate: self.duplicate,
             max_queue_size: self.max_queue_size,
         })
     }
@@ -952,6 +958,9 @@ impl FileLinkParams {
         }
         if let Some(reorder) = self.reorder {
             target.reorder = Some(reorder);
+        }
+        if let Some(duplicate) = self.duplicate {
+            target.duplicate = Some(duplicate);
         }
         if let Some(limit) = self.max_queue_size {
             target.max_queue_size = Some(limit);
@@ -1036,6 +1045,9 @@ pub fn parse_link_params_directional(spec: &str) -> Result<(LinkParams, Option<L
                 "loss" => reverse_updates.loss = Some(parse_percent(value, "loss")?),
                 "corrupt" => reverse_updates.corrupt = Some(parse_percent(value, "corrupt")?),
                 "reorder" => reverse_updates.reorder = Some(parse_percent(value, "reorder")?),
+                "duplicate" | "dup" => {
+                    reverse_updates.duplicate = Some(parse_percent(value, "duplicate")?)
+                }
                 "max_queue_size" | "max_queue" | "limit" => {
                     let limit: u32 = value.parse().map_err(|_| {
                         Error::Topology(format!("invalid max_queue_size '{value}'"))
@@ -1064,6 +1076,7 @@ pub fn parse_link_params_directional(spec: &str) -> Result<(LinkParams, Option<L
                 "loss" => params.loss = Some(parse_percent(value, "loss")?),
                 "corrupt" => params.corrupt = Some(parse_percent(value, "corrupt")?),
                 "reorder" => params.reorder = Some(parse_percent(value, "reorder")?),
+                "duplicate" | "dup" => params.duplicate = Some(parse_percent(value, "duplicate")?),
                 "max_queue_size" | "max_queue" | "limit" => {
                     let limit: u32 = value.parse().map_err(|_| {
                         Error::Topology(format!("invalid max_queue_size '{value}'"))

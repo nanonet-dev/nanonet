@@ -230,9 +230,10 @@ Link fields:
 | `jitter` | No | Delay variation; requires `delay` |
 | `loss` | No | Packet loss percentage |
 | `corrupt` | No | Packet corruption percentage |
+| `duplicate` / `dup` | No | Packet duplication percentage |
 | `reorder` | No | Packet reordering percentage; requires `delay` |
 | `max_queue_size` | No | netem queue limit in packets (default `1000`) |
-| `reverse` | No | Optional map of `bw`, `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `max_queue_size` overriding the `node_b -> node_a` direction |
+| `reverse` | No | Optional map of `bw`, `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `duplicate`, `max_queue_size` overriding the `node_b -> node_a` direction |
 
 A qdisc on an endpoint shapes traffic leaving that endpoint. `node_a -> node_b`
 uses the top-level fields and `node_b -> node_a` uses `reverse` fields (or the
@@ -434,10 +435,13 @@ Per-switch `controller` fields in YAML override the topology-level controller.
 
 ### Links and traffic control
 
-Each link is a **veth pair**. Link characteristics are applied natively via rtnetlink
-and **netem** (`TCA_OPTIONS` encoded directly): bandwidth (netem rate), latency,
-jitter, packet loss, corruption, reordering and `max_queue_size`. Link shaping can be
-replaced or cleared at runtime (`set_link_params` / REPL `link ... clear`).
+Each link is a **veth pair**. Link characteristics are applied natively via
+rtnetlink: bandwidth uses an **HTB** root qdisc and leaf class, while latency,
+jitter, packet loss, corruption, reordering, duplication and `max_queue_size`
+are applied with a **netem** leaf (`TCA_OPTIONS` encoded directly, with no `tc`
+subprocess). GSO/TSO/GRO offloads are disabled on link interfaces so shaping is
+not bypassed by segmentation offload. Link shaping can be replaced or cleared at
+runtime (`set_link_params`, `set_link_params_directional` / REPL `link ... clear`).
 
 ### IPv6, MAC/ARP, NAT and state
 

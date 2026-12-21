@@ -244,6 +244,7 @@ pub struct LinkParams {
     pub loss: Option<f64>,
     pub corrupt: Option<f64>,
     pub reorder: Option<f64>,
+    pub duplicate: Option<f64>,
     pub max_queue_size: Option<u32>,
 }
 

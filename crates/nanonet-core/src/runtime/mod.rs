@@ -386,7 +386,8 @@ impl Runtime {
                 let index = host_netlink.require_link_index(endpoint.iface)?;
                 host_netlink.set_mac(index, mac)?;
                 host_netlink.set_up(index, true)?;
-                host_netlink.replace_netem(index, params)?;
+                host_netlink.disable_offloads(endpoint.iface)?;
+                host_netlink.replace_shaping(index, params)?;
             }
             NodeKind::Switch => {
                 let switch = self
@@ -749,11 +750,11 @@ impl Runtime {
                         })?;
                         let netlink = self.netlinks.in_namespace(host.namespace())?;
                         let index = netlink.require_link_index(iface)?;
-                        netlink.replace_netem(index, params)?;
+                        netlink.replace_shaping(index, params)?;
                     }
                     NodeKind::Switch => {
                         let index = root.require_link_index(iface)?;
-                        root.replace_netem(index, params)?;
+                        root.replace_shaping(index, params)?;
                     }
                 }
             }

@@ -79,10 +79,15 @@ bind-mounting to prevent propagation into the host mount namespace.
 
 ## Traffic control
 
-Link parameters are encoded directly as a root `netem` qdisc. The `TCA_OPTIONS`
-payload is a raw `struct tc_netem_qopt` followed by `TCA_NETEM_LATENCY64`,
-`TCA_NETEM_JITTER64`, `TCA_NETEM_RATE64`, `TCA_NETEM_REORDER` and
-`TCA_NETEM_CORRUPT` attributes. The qopt `limit` field carries `max_queue_size`.
+Link parameters are encoded directly via rtnetlink. Links without bandwidth use
+a root `netem` qdisc: the `TCA_OPTIONS` payload is a raw `struct tc_netem_qopt`
+followed by `TCA_NETEM_LATENCY64`, `TCA_NETEM_JITTER64`, `TCA_NETEM_REORDER` and
+`TCA_NETEM_CORRUPT` attributes. The qopt `limit` field carries
+`max_queue_size` and the `duplicate` field carries duplication probability.
+Links with bandwidth use a root `htb` qdisc (`TCA_HTB_INIT`, default class 1:1),
+a leaf `htb` class (`TCA_HTB_PARMS`, rate/ceil tables, 64-bit rate attributes)
+with rate == ceil, and a `netem` leaf qdisc underneath for delay/loss/etc.
+GSO/TSO/GRO offloads are disabled with ethtool ioctls on link interfaces.
 Clearing link parameters deletes the root qdisc idempotently. No `tc` process is
 started.
 

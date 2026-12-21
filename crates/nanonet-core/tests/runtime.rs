@@ -265,6 +265,32 @@ fn asymmetric_delay_sums_both_directions() {
 
 #[test]
 #[ignore]
+fn bandwidth_and_delay_shaping_compose() {
+    use std::time::Duration;
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let params = LinkParams {
+        bandwidth_kbps: Some(20_000),
+        delay: Some(Duration::from_millis(10)),
+        ..LinkParams::default()
+    };
+    let runtime = Runtime::deploy(two_host_link("bandwidth-delay", params, None)).unwrap();
+    let stats = runtime.ping_stats("a1", "a2", 4, 1).unwrap();
+    assert!(stats.success(), "{stats:?}");
+    let avg = stats.rtt_avg_ms.expect("ping reports RTT");
+    assert!(
+        (16.0..90.0).contains(&avg),
+        "expected ~20 ms RTT with HTB + netem delay, got {avg} ms"
+    );
+    drop(runtime);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
 fn bandwidth_shaping_is_within_tolerance() {
     if std::process::Command::new("iperf")
         .arg("--version")

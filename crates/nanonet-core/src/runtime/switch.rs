@@ -114,13 +114,15 @@ impl Switch {
                 root.set_master(port_index, bridge_index)?;
                 root.set_mac(port_index, mac)?;
                 root.set_up(port_index, true)?;
-                root.replace_netem(port_index, params)?;
+                root.disable_offloads(iface)?;
+                root.replace_shaping(port_index, params)?;
             }
             SwitchKind::OpenvSwitch => {
                 ovs::add_port(self.kernel_name(), iface)?;
                 root.set_mac(port_index, mac)?;
                 root.set_up(port_index, true)?;
-                root.replace_netem(port_index, params)?;
+                root.disable_offloads(iface)?;
+                root.replace_shaping(port_index, params)?;
             }
         }
         Ok(())

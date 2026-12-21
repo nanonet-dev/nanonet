@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use futures_util::{StreamExt, TryStreamExt};
 use rtnetlink::packet_core::{
-    DefaultNla, NLM_F_ACK, NLM_F_CREATE, NLM_F_REPLACE, NLM_F_REQUEST, NetlinkMessage,
-    NetlinkPayload,
+    DefaultNla, NLM_F_ACK, NLM_F_CREATE, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
 use rtnetlink::packet_route::RouteNetlinkMessage;
 use rtnetlink::packet_route::tc::{TcAttribute, TcHandle, TcMessage};
@@ -17,6 +16,8 @@ use crate::config::LinkParams;
 use crate::error::Result;
 
 use super::namespace::Namespace;
+
+const NLM_F_EXCL: u16 = 0x200;
 
 /// Shared Tokio runtime driving every rtnetlink connection in the process.
 fn netlink_runtime() -> &'static tokio::runtime::Runtime {
@@ -40,6 +41,8 @@ fn netlink_runtime() -> &'static tokio::runtime::Runtime {
 /// the lifetime of a deployment.
 pub struct Netlink {
     handle: Handle,
+    /// Socket created inside the target namespace for ethtool ioctls.
+    ioctl_fd: OwnedFd,
 }
 
 impl Netlink {
@@ -54,15 +57,24 @@ impl Netlink {
         };
 
         let runtime = netlink_runtime();
-        let handle = {
+        let (handle, ioctl_fd) = {
             let _enter = runtime.enter();
             let (connection, handle, _) = rtnetlink::new_connection()?;
             runtime.spawn(connection);
-            handle
+            // SAFETY: plain socket syscall; the resulting fd is wrapped
+            // immediately in OwnedFd and inherits the thread's namespace.
+            let fd =
+                unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            // SAFETY: fd is valid and ownership is transferred to OwnedFd.
+            let ioctl_fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            (handle, ioctl_fd)
         };
         drop(guard);
 
-        Ok(Self { handle })
+        Ok(Self { handle, ioctl_fd })
     }
 
     fn block_on<F: Future>(&self, future: F) -> F::Output {
@@ -264,13 +276,84 @@ impl Netlink {
         })
     }
 
-    /// Install (or replace) a root netem qdisc on an interface. An empty
-    /// parameter set removes any existing root netem qdisc.
-    pub fn replace_netem(&self, index: u32, params: &LinkParams) -> Result<()> {
+    /// Disable common NIC offloads (GSO, TSO, GRO) on an interface so packet
+    /// timing and size reflect emulated link behavior. Unsupported offloads are
+    /// ignored; veths written by some kernels reject individual flags.
+    pub fn disable_offloads(&self, iface: &str) -> Result<()> {
+        if iface.len() >= libc::IFNAMSIZ {
+            return Err(crate::error::Error::Config(format!(
+                "interface name '{iface}' is too long for ethtool"
+            )));
+        }
+        // ethtool_value commands from linux/ethtool.h.
+        const ETHTOOL_STSO: u32 = 0x0000_001f;
+        const ETHTOOL_SGSO: u32 = 0x0000_0024;
+        const ETHTOOL_SGRO: u32 = 0x0000_002c;
+        #[repr(C)]
+        struct EthtoolValue {
+            cmd: u32,
+            data: u32,
+        }
+        for cmd in [ETHTOOL_SGSO, ETHTOOL_STSO, ETHTOOL_SGRO] {
+            let mut value = EthtoolValue { cmd, data: 0 };
+            // SAFETY: zeroed ifreq is valid; name and data pointer are set
+            // below for the duration of the ioctl call.
+            let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
+            for (index, byte) in iface.bytes().enumerate() {
+                request.ifr_name[index] = byte as libc::c_char;
+            }
+            unsafe {
+                let slot = std::ptr::addr_of_mut!(request.ifr_ifru) as *mut *mut libc::c_void;
+                slot.write((&mut value as *mut EthtoolValue).cast());
+            }
+            // SAFETY: ioctl receives a valid ifreq with a valid ethtool_value.
+            let result = unsafe {
+                libc::ioctl(
+                    self.ioctl_fd.as_raw_fd(),
+                    libc::SIOCETHTOOL as libc::c_ulong,
+                    &mut request,
+                )
+            };
+            if result != 0 {
+                let error = std::io::Error::last_os_error();
+                match error.raw_os_error() {
+                    Some(libc::EOPNOTSUPP | libc::EINVAL | libc::ENODEV) => {}
+                    _ => tracing::debug!("ethtool offload cmd {cmd:#x} on {iface}: {error}"),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Install (or replace) traffic shaping on an interface. An empty parameter
+    /// set removes any existing root qdisc.
+    ///
+    /// When bandwidth is configured the hierarchy is root HTB (1:) -> class
+    /// 1:1 -> netem leaf (10:). Delay, jitter, loss, corruption, reordering and
+    /// duplication are applied on the netem leaf, while HTB enforces rate.
+    pub fn replace_shaping(&self, index: u32, params: &LinkParams) -> Result<()> {
         if params.is_empty() {
             return self.delete_netem(index);
         }
+        // Replace cleanly: remove any previous root hierarchy first so
+        // switching between netem-only and HTB+netem is idempotent.
+        self.delete_netem(index)?;
 
+        if params.bandwidth_kbps.is_some() {
+            self.add_htb_shaping(index, params)?;
+        } else {
+            self.add_root_netem(index, params)?;
+        }
+        Ok(())
+    }
+
+    /// Install (or replace) a root netem qdisc on an interface. An empty
+    /// parameter set removes any existing root qdisc.
+    pub fn replace_netem(&self, index: u32, params: &LinkParams) -> Result<()> {
+        self.replace_shaping(index, params)
+    }
+
+    fn add_root_netem(&self, index: u32, params: &LinkParams) -> Result<()> {
         let mut message = TcMessage::with_index(index as i32);
         message.header.handle = TcHandle { major: 1, minor: 0 };
         message.header.parent = TcHandle::ROOT;
@@ -282,13 +365,57 @@ impl Netlink {
         // in a nested NLA, which the kernel does not expect for netem.
         message.attributes.push(TcAttribute::Other(DefaultNla::new(
             2,
-            super::tc::options(params),
+            super::tc::options(params, true),
         )));
 
         let mut request = NetlinkMessage::from(RouteNetlinkMessage::NewQueueDiscipline(message));
-        request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE;
-
+        request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
         self.send_tc_request(request, "configure netem")
+    }
+
+    fn add_htb_shaping(&self, index: u32, params: &LinkParams) -> Result<()> {
+        let bandwidth = params.bandwidth_kbps.unwrap_or_default();
+        // Root HTB qdisc 1: with default class 1:1.
+        let mut root = TcMessage::with_index(index as i32);
+        root.header.handle = TcHandle { major: 1, minor: 0 };
+        root.header.parent = TcHandle::ROOT;
+        root.attributes.push(TcAttribute::Kind("htb".to_string()));
+        root.attributes.push(TcAttribute::Other(DefaultNla::new(
+            2,
+            super::tc::htb_root_options(),
+        )));
+        let mut root_request = NetlinkMessage::from(RouteNetlinkMessage::NewQueueDiscipline(root));
+        root_request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+        self.send_tc_request(root_request, "configure HTB root qdisc")?;
+
+        // Leaf class 1:1 with rate == ceil.
+        let mut class = TcMessage::with_index(index as i32);
+        class.header.handle = TcHandle { major: 1, minor: 1 };
+        class.header.parent = TcHandle { major: 1, minor: 0 };
+        class.attributes.push(TcAttribute::Kind("htb".to_string()));
+        class.attributes.push(TcAttribute::Other(DefaultNla::new(
+            2,
+            super::tc::htb_class_options(bandwidth),
+        )));
+        let mut class_request = NetlinkMessage::from(RouteNetlinkMessage::NewTrafficClass(class));
+        class_request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+        self.send_tc_request(class_request, "configure HTB class")?;
+
+        // netem leaf under class 1:1; rate is handled by HTB.
+        let mut leaf = TcMessage::with_index(index as i32);
+        leaf.header.handle = TcHandle {
+            major: 10,
+            minor: 0,
+        };
+        leaf.header.parent = TcHandle { major: 1, minor: 1 };
+        leaf.attributes.push(TcAttribute::Kind("netem".to_string()));
+        leaf.attributes.push(TcAttribute::Other(DefaultNla::new(
+            2,
+            super::tc::options(params, false),
+        )));
+        let mut leaf_request = NetlinkMessage::from(RouteNetlinkMessage::NewQueueDiscipline(leaf));
+        leaf_request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+        self.send_tc_request(leaf_request, "configure netem leaf qdisc")
     }
 
     /// Remove the root qdisc from an interface. Removing a qdisc that is not
