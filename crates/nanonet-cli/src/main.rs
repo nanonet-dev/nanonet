@@ -13,6 +13,7 @@ use tracing_subscriber::EnvFilter;
 
 mod daemon;
 mod repl;
+mod update;
 
 #[derive(Parser)]
 #[command(
@@ -63,6 +64,17 @@ enum Command {
     },
     /// Check kernel, capabilities, namespace and tool prerequisites.
     Doctor,
+    /// Download and install the latest nanonet release, replacing this binary.
+    Upgrade {
+        /// Release tag to install instead of the latest release (e.g. v0.1.3).
+        #[arg(long)]
+        version: Option<String>,
+        /// Reinstall even when the requested version is already installed.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove the installed nanonet binary.
+    Uninstall,
 }
 
 #[derive(Parser)]
@@ -192,6 +204,8 @@ fn run() -> nanonet::Result<()> {
         Some(Command::Run(args)) => command_run(args),
         Some(Command::Serve { listen }) => daemon::serve(&listen, &shutdown),
         Some(Command::Doctor) => command_doctor(),
+        Some(Command::Upgrade { version, force }) => update::upgrade(version.as_deref(), force),
+        Some(Command::Uninstall) => update::uninstall(),
         None => {
             use clap::CommandFactory;
             Cli::command().print_help()?;

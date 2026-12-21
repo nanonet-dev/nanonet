@@ -71,7 +71,7 @@ This document tracks nanonet feature coverage.
 
 | Feature | Status | Notes |
 |---|---|---|
-| `up`, `validate`, `exec`, `list`, `clean` | Supported | |
+| `up`, `validate`, `exec`, `list`, `clean`, `run`, `serve`, `doctor`, `upgrade`, `uninstall` | Supported | |
 | CLI `--topo`, `--switch`, `--controller`, `--macro`-style flags | Supported | See README CLI reference |
 | `--mac`, `--arp`, `--nat`, `--prefixlen`, `--link`, `--clean`, `--noecho`, `--xterm` | Supported | |
 | `--test pingall`, `pingpair`, `iperf` | Supported | |

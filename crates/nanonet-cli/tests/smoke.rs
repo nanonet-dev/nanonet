@@ -451,6 +451,22 @@ checks:
 }
 
 #[test]
+fn upgrade_reports_when_current_version_is_installed() {
+    let version = env!("CARGO_PKG_VERSION");
+    let output = Command::new(bin())
+        .args(["upgrade", "--version", version])
+        .output()
+        .expect("run nanonet upgrade");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("already installed"), "{stdout}");
+}
+
+#[test]
 fn doctor_reports_environment() {
     let output = Command::new(bin())
         .arg("doctor")

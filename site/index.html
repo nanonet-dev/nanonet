@@ -431,6 +431,8 @@ curl -sS -X POST http://127.0.0.1:8080/labs/my-lab/exec \
             <tr><th><code>nanonet list</code></th><td>Show running and stale deployments from state files.</td></tr>
             <tr><th><code>nanonet clean [--force]</code></th><td>Remove resources left by an interrupted run.</td></tr>
             <tr><th><code>nanonet doctor</code></th><td>Check kernel, capabilities, user namespaces, directories, <code>ip_forward</code>, cgroups and optional tools.</td></tr>
+            <tr><th><code>nanonet upgrade [--version TAG] [--force]</code></th><td>Download a release, verify <code>SHA256SUMS</code> and replace the current binary.</td></tr>
+            <tr><th><code>nanonet uninstall</code></th><td>Remove the installed <code>nanonet</code> binary without touching deployment state.</td></tr>
             <tr><th><code>nanonet --rootless &lt;cmd&gt;</code></th><td>Re-exec inside <code>unshare -Urmn</code> with per-UID temporary directories.</td></tr>
           </tbody>
         </table>

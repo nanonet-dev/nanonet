@@ -43,7 +43,8 @@ Requirements:
 
 `nanonet validate` does not touch the kernel and does not require root.
 `nanonet doctor` checks capabilities, directories, user namespaces and optional
-tools before you deploy.
+tools before you deploy. Update the installed binary with `nanonet upgrade` or
+remove it with `nanonet uninstall`.
 
 ## Create a topology
 

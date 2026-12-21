@@ -13,6 +13,8 @@ nanonet clean [--force]                Remove resources left by a crash
 nanonet run <TOPOLOGY.yaml> [OPTIONS]  Deploy, run scenario, collect artifacts, tear down
 nanonet serve [--listen ADDR]          Run the HTTP/JSON control-plane daemon
 nanonet doctor                         Check kernel, capabilities and tools
+nanonet upgrade [--version TAG] [--force]  Replace this binary with a release build
+nanonet uninstall                      Remove the installed binary
 nanonet --rootless <command>           Re-exec inside an unprivileged user namespace
 ```
 
@@ -94,6 +96,20 @@ Prints `[ok]` / `[warn]` / `[fail]` checks for kernel release, capabilities,
 user namespaces, namespace/state directory writability, `ip_forward`, cgroup v2,
 optional tools and the OVSDB socket. Missing deployment prerequisites fail;
 optional tools only warn.
+
+### `nanonet upgrade`
+
+Downloads the latest Linux release binary (or the tag passed with
+`--version <tag>`) from GitHub Releases, verifies `SHA256SUMS`, checks that the
+downloaded binary runs, and atomically replaces the currently executing
+`nanonet` executable. Requires `curl`, `tar`, and `sha256sum` or `shasum`.
+`--force` reinstalls the same version. If the binary is in a root-owned
+directory, run the command with `sudo`.
+
+### `nanonet uninstall`
+
+Removes the currently executing `nanonet` binary. It does not remove running or
+stale deployments; run `nanonet clean` before uninstalling if needed.
 
 ### Global `--rootless`
 

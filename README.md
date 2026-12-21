@@ -185,6 +185,8 @@ nanonet> exit
 | `nanonet list` | Show running and stale deployments from state files |
 | `nanonet clean [--force]` | Remove resources left by an interrupted run |
 | `nanonet doctor` | Check kernel, capabilities, directories and optional tools |
+| `nanonet upgrade` | Download the latest release, verify its checksum and replace this binary |
+| `nanonet uninstall` | Remove the installed `nanonet` binary |
 | `nanonet --rootless <cmd>` | Re-exec inside an unprivileged user namespace |
 
 `up` supports `--topo`, `--switch`, `--controller`, `--mac`, `--arp`, `--nat`,
