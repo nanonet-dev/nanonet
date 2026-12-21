@@ -1,0 +1,26 @@
+# Dual-stack hosts with static ARP/NDP entries:
+#   sudo nanonet up examples/ipv6_arp.yaml --mac --arp --test pingall
+
+name: ipv6-example
+ipbase: 10.70.0.0/24
+ipbase6: fd00:70::/64
+arp: true
+
+nodes:
+  - name: h1
+    type: Host
+    ip: 10.70.0.1
+    subnet_mask: 24
+  - name: h2
+    type: Host
+    ip: 10.70.0.2
+    subnet_mask: 24
+  - name: s1
+    type: Switch
+    switch_type: LinuxBridge
+
+links:
+  - node_a: h1
+    node_b: s1
+  - node_a: h2
+    node_b: s1

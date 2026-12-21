@@ -1,0 +1,26 @@
+# Deploy a topology with a NAT gateway (nat0) connected to s1:
+#   sudo nanonet up examples/nat.yaml --test pingall
+# Hosts without an explicit gateway get their default route via nat0.
+
+name: nat-example
+ipbase: 10.10.0.0/24
+nat: true
+
+nodes:
+  - name: h1
+    type: Host
+    ip: 10.10.0.1
+    subnet_mask: 24
+  - name: h2
+    type: Host
+    ip: 10.10.0.2
+    subnet_mask: 24
+  - name: s1
+    type: Switch
+    switch_type: LinuxBridge
+
+links:
+  - node_a: h1
+    node_b: s1
+  - node_a: h2
+    node_b: s1

@@ -16,31 +16,23 @@
 
 > **⚠️ Beta Notice:** This project is in early beta. Features are incomplete, APIs are unstable, and breaking changes will occur. Not recommended for production use.
 
-**nanonet** is inspired by [Mininet](https://github.com/mininet/mininet)'s approach to network emulation, bringing the same paradigm to a modern Rust-native implementation. Unlike traditional tools that rely on spawning external bash processes (like `ip netns exec`), **nanonet** interacts directly with the Linux kernel via native system calls (`nix`) and Netlink sockets (`rtnetlink`).
-
----
+**nanonet** is inspired by [Mininet](https://github.com/mininet/mininet)'s approach to network emulation, bringing the same paradigm to a modern Rust-native implementation. Unlike traditional tools that rely on spawning external shell commands for setup, **nanonet** interacts directly with the Linux kernel via native system calls (`nix`), rtnetlink sockets, and the OVSDB JSON-RPC protocol.
 
 ## Two ways to use nanonet
 
-Nanonet is split into two crates:
-
-| Crate | Published as | What it is | Use it when |
+| Layer | Published as | What it is | Use it when |
 |---|---|---|---|
-| `nanonet-core` | **`nanonet`** | The backend library: namespaces, veth, bridges, netlink, traffic control | You want to define and control a topology from Rust code |
-| `nanonet-cli` | **`nanonet-cli`** | The CLI entry point. Installs the `nanonet` binary | You want to define a topology in YAML and use the interactive shell |
+| `nanonet-core` | **`nanonet`** | Rust library: namespaces, veth, bridges, OVSDB, controllers, netlink, traffic control, NAT | You want to define and control a topology from Rust code |
+| `nanonet-cli` | **`nanonet-cli`** | CLI entry point installing the `nanonet` binary | You want a YAML topology or built-in template plus an interactive Mininet-style shell |
 
 ```bash
 # CLI: installs the `nanonet` executable
 cargo install nanonet-cli
+# or from a checkout
+cargo install --path crates/nanonet-cli
 
 # Rust library
 cargo add nanonet
-```
-
-From a local checkout, use:
-
-```bash
-cargo install --path crates/nanonet-cli
 ```
 
 ### Requirements
@@ -48,15 +40,16 @@ cargo install --path crates/nanonet-cli
 - Linux (network namespaces, veth, bridges and netem are required)
 - Rust 1.85+ (edition 2024)
 - Root privileges for deployment (`CAP_NET_ADMIN` and `CAP_SYS_ADMIN`)
-- `ping` (usually from `iputils-ping`) if you want to use `pingall`
+- Optional: `ping` (`iputils-ping`), `iperf` or `iperf3` for tests
+- Optional: Open vSwitch (`ovsdb-server`, `ovs-vswitchd`) for OVS switches
+- Optional: `xterm` for terminal windows, `tcpdump` for packet capture
+- Optional: `iptables` or `nft` for NAT masquerade (routing/forwarding is native)
 
 `nanonet validate` does not touch the kernel and does not require root.
 
 ---
 
 ## Tutorial 1: define the topology in YAML
-
-This is the fastest way to get started and the normal workflow for the CLI.
 
 ### 1. Create a topology file
 
@@ -87,6 +80,7 @@ links:
     bw: 10          # Mbps
     delay: 5ms
     jitter: 1ms
+    max_queue_size: 100
 
   - node_a: h2
     node_b: s1
@@ -97,8 +91,7 @@ What this creates:
 - `h1` and `h2` as isolated network namespaces.
 - `s1` as a Linux bridge in the root namespace.
 - Two veth pairs: `h1-eth0 <-> s1-eth1` and `h2-eth0 <-> s1-eth2`.
-- A netem qdisc on both endpoints of the `h1 <-> s1` link, shaping it to
-  10 Mbps with 5 ms delay and 1 ms jitter.
+- A netem qdisc on both endpoints of `h1 <-> s1`, shaping it to 10 Mbps with 5 ms delay, 1 ms jitter and a 100-packet queue limit.
 
 ### 2. Validate without changing the kernel
 
@@ -106,28 +99,15 @@ What this creates:
 nanonet validate topology.yaml
 ```
 
-Expected output:
-
-```text
-*** topology 'my-lab': 2 host(s), 1 switch(es), 2 link(s)
-    host   h1 10.10.0.1/24
-    host   h2 10.10.0.2/24
-    switch s1 (linux_bridge)
-    link   h1 <-> s1
-    link   h2 <-> s1
-*** topology is valid
-```
-
 ### 3. Deploy the topology
 
-Deployment needs root. If `nanonet` was installed with `cargo install`, it is
-probably in `~/.cargo/bin`; use the absolute path so `sudo` can find it:
+Deployment needs root. If `nanonet` was installed with `cargo install`, use its absolute path with `sudo`:
 
 ```bash
 sudo "$(command -v nanonet)" up topology.yaml
 ```
 
-You will get an interactive shell:
+You get an interactive shell:
 
 ```text
 *** deployed 2 host(s), 1 bridge(s), 2 link(s)
@@ -136,9 +116,6 @@ nanonet>
 ```
 
 ### 4. Use the interactive shell
-
-Commands are typed at the `nanonet>` prompt. To run a command inside a host,
-prefix it with the host name:
 
 ```text
 nanonet> nodes
@@ -152,43 +129,59 @@ h2         10.10.0.2/24          h2-eth0
 nanonet> h1 ping -c 3 10.10.0.2
 nanonet> pingall
 nanonet> pingpair h1 h2
+nanonet> iperf h1 h2 2
 
 nanonet> link h1 s1 delay=50ms,loss=1
 nanonet> link h1 s1 down
-nanonet> pingpair h1 h2
 nanonet> link h1 s1 up
+nanonet> link h1 s1 clear
 
+nanonet> sendCmd h1 python3 -m http.server 8000
+nanonet> waitListening h1 8000
+nanonet> pollOutput h1
+nanonet> wait
+
+nanonet> dumpNodeConnections
 nanonet> h1 ip addr
-nanonet> h2 ip route
-
+nanonet> ovs-vsctl show
 nanonet> exit
 ```
 
-Leaving the shell tears the topology down and removes the namespaces,
-bridges and veths.
+Leaving the shell tears the topology down and removes namespaces, bridges, veths and state files.
 
-### 5. Run a test without opening the shell
-
-This is useful for scripts and CI:
+### 5. Run templates and tests without a YAML file
 
 ```bash
-# Deploy, ping every pair of hosts, then tear down
-sudo "$(command -v nanonet)" up topology.yaml --test pingall
+# Built-in topologies: single, reversed, linear, tree, torus
+sudo "$(command -v nanonet)" up --topo single,4 --test pingall
+sudo "$(command -v nanonet)" up --topo linear,3,2 --ipbase 10.20.0.0/16
 
-# Deploy and immediately tear down
+# Deploy, test and tear down automatically
+sudo "$(command -v nanonet)" up topology.yaml --test pingall
+sudo "$(command -v nanonet)" up topology.yaml --test iperf
 sudo "$(command -v nanonet)" up topology.yaml --no-repl
+
+# Open vSwitch with a remote controller
+sudo "$(command -v nanonet)" up --topo single,3 --switch ovs \
+  --controller remote,ip=127.0.0.1,port=6653 --test pingall
+
+# IPv6 automatic addressing, sequential MACs and static ARP
+sudo "$(command -v nanonet)" up topology.yaml \
+  --ipbase6 fd00:1::/64 --mac --arp
+
+# NAT gateway connected to the first switch
+sudo "$(command -v nanonet)" up --topo single,3 --nat
 ```
 
 ### 6. Access a running host from another terminal
-
-While `nanonet up` is running, open a second terminal:
 
 ```bash
 sudo "$(command -v nanonet)" exec h1 -- ip addr
 sudo "$(command -v nanonet)" exec h1 -- ping -c 3 10.10.0.2
 ```
 
-This uses `setns` directly; it does not invoke `ip netns exec`.
+This uses `setns` directly; it does not invoke `ip netns exec`. `exec` also resolves
+hosts deployed with custom `NANONET_NETNS_DIR` directories from state files.
 
 ### YAML reference
 
@@ -196,10 +189,14 @@ Top-level fields:
 
 | Field | Required | Description |
 |---|---|---|
-| `name` | No | Topology name, used for state and display (default `topology`) |
-| `ipbase` | No | IPv4 CIDR used to allocate addresses for hosts without `ip` (default `10.0.0.0/8`) |
-| `nodes` | Yes | List of host and switch definitions |
-| `links` | No | List of links between nodes |
+| `name` | No | Topology name (default `topology`) |
+| `ipbase` | No | IPv4 CIDR for automatic host allocation (default `10.0.0.0/8`) |
+| `ipbase6` | No | IPv6 CIDR for automatic host allocation |
+| `arp` | No | Install static ARP/NDP entries between hosts (default `false`) |
+| `nat` | No | Add a NAT gateway `nat0` connected to the first switch |
+| `controller` | No | Controller spec: `none`, `default`, `remote,ip=...,port=...`, `cmd=...` |
+| `nodes` | Yes | Host and switch definitions |
+| `links` | No | Links between nodes |
 
 Host fields:
 
@@ -207,11 +204,11 @@ Host fields:
 |---|---|---|
 | `name` | Yes | Unique node name |
 | `type` | No | `Host` or `Switch`; inferred if omitted |
-| `ip` | No | IPv4/IPv6 address. A CIDR suffix such as `10.0.0.1/24` is accepted |
-| `subnet_mask` | No | Prefix length, default `8`; ignored when `ip` contains `/prefix` |
-
-If `ip` is omitted, the address is allocated from `ipbase` and duplicate
-addresses are rejected.
+| `ip` | No | IPv4/IPv6 address; a CIDR suffix such as `10.0.0.1/24` is accepted |
+| `ipv6` | No | Explicit IPv6 address |
+| `subnet_mask` | No | Prefix length (default `8`); also used for IPv6 when `ipv6` is set |
+| `gateway` | No | Default gateway address |
+| `mac` | No | Explicit MAC address (applied to the first interface) |
 
 Switch fields:
 
@@ -219,29 +216,30 @@ Switch fields:
 |---|---|---|
 | `name` | Yes | Unique node name; also the bridge name (max 15 characters) |
 | `type` | No | Should be `Switch` |
-| `switch_type` | No | `LinuxBridge` (default). `OpenvSwitch` is parsed but not implemented yet |
-| `controller` | No | OVS controller target; reserved for future OVS support |
+| `switch_type` | No | `LinuxBridge` (default) or `OpenvSwitch` |
+| `controller` | No | Per-switch OVS controller target |
 
 Link fields:
 
 | Field | Required | Description |
 |---|---|---|
-| `node_a` | Yes | First endpoint |
-| `node_b` | Yes | Second endpoint |
-| `bw` | No | Bandwidth in Mbps |
+| `node_a` / `a` | Yes | First endpoint |
+| `node_b` / `b` | Yes | Second endpoint |
+| `bw` / `bandwidth` | No | Bandwidth in Mbps |
 | `delay` | No | One-way delay, e.g. `5ms`, `250us`, `1s` |
 | `jitter` | No | Delay variation; requires `delay` |
 | `loss` | No | Packet loss percentage |
 | `corrupt` | No | Packet corruption percentage |
-| `reorder` | No | Packet reordering percentage |
+| `reorder` | No | Packet reordering percentage; requires `delay` |
+| `max_queue_size` | No | netem queue limit in packets (default `1000`) |
 
 Traffic-control parameters are applied to **both endpoints** of the link.
 
 ### CLI reference
 
 ```text
-nanonet up <topology.yaml> [OPTIONS]   Deploy and open the interactive shell
-nanonet validate <topology.yaml>       Parse and validate only
+nanonet up [TOPOLOGY.yaml] [OPTIONS]   Deploy and open the interactive shell
+nanonet validate <TOPOLOGY.yaml>       Parse and validate only
 nanonet exec <host> -- <cmd...>        Run a command in a deployed host
 nanonet list                           Show running and stale topologies
 nanonet clean [--force]                Remove resources left by a crash
@@ -251,71 +249,66 @@ nanonet clean [--force]                Remove resources left by a crash
 
 | Option | Description |
 |---|---|
-| `--test pingall` | Run a ping test after deployment, then tear down |
+| `--topo <spec>` | Build a template instead of a YAML file: `single,n`, `reversed,n`, `linear,k[,n]`, `tree,depth,fanout`, `torus,rows,cols` |
+| `--switch lxbr\|ovs` | Switch backend (`linuxbridge` default, `openvswitch`) |
+| `--controller <spec>` | `none`, `default`/`standalone`, `remote,ip=...,port=...`, `cmd=...` |
+| `--mac` | Sequential MAC addresses (Mininet `--mac` style) |
+| `--arp` | Static ARP/NDP entries for all host pairs |
+| `--nat` | Add a NAT gateway node `nat0` connected to the first switch |
+| `--ipbase <CIDR>` | Override the IPv4 allocation range |
+| `--ipbase6 <CIDR>` | Set the IPv6 allocation range |
+| `--prefixlen <n>` | Override host prefix length |
+| `--link <spec>` | Default link parameters, e.g. `tc,bw=10,delay=5ms,loss=1` |
+| `--test pingall\|pingpair\|iperf` | Run a test after deployment, then tear down |
 | `--no-repl` | Deploy and tear down immediately |
-| `--ipbase <CIDR>` | Override the automatic address range |
 | `--name <name>` | Override the topology name |
+| `--clean` | Clean stale resources before deploying |
+| `--noecho` | Start with command echo disabled |
+| `--xterm` | Open an xterm window for every host |
 
 ### REPL reference
 
 | Command | Description |
 |---|---|
 | `nodes` | List hosts and switches |
-| `net` | Show host addresses and interfaces |
+| `net` | Show host addresses, gateways and interfaces |
 | `dump` | Show nodes and links |
-| `links` | List links |
-| `intfs` | List interfaces |
-| `ports` | List switch ports |
+| `links` / `intfs` / `ports` | List links, interfaces or switch ports |
+| `dumpNodeConnections` / `dumpPorts` | Show node connections / switch ports |
 | `pingall [timeout]` | Ping every pair of hosts |
+| `pingallfull [timeout]` | Ping every ordered pair of hosts |
 | `pingpair <h1> <h2>` | Ping one pair of hosts |
+| `iperf <h1> <h2> [secs]` | TCP throughput test |
+| `iperfudp <h1> <h2> [secs]` | UDP throughput test |
 | `link <n1> <n2> up\|down` | Enable or disable a link |
 | `link <n1> <n2> bw=10,delay=5ms,loss=1` | Replace link shaping |
+| `link <n1> <n2> clear` | Remove link shaping |
 | `<host> <command...>` | Run a command inside a host namespace |
+| `sendCmd <host> <command...>` | Start a command in the background |
+| `pollOutput <host>` | Show new output from a background command |
+| `wait` | Wait for background commands to finish |
+| `xterm [host...]` / `gterm [host...]` | Open terminal windows inside hosts |
+| `tcpdump <host> [args...]` | Run tcpdump inside a host namespace |
+| `waitListening <host> <port> [timeout]` | Wait for a host TCP port to listen |
+| `ovs-vsctl show\|list-br\|list-ports\|add-br\|del-br\|add-port\|del-port\|set-controller\|del-controller\|set-fail-mode` | Manage OVS through OVSDB |
+| `dpctl show\|dump-ports [bridge]` | Show OVS bridge information |
 | `sh <command...>` | Run a command in the root namespace |
 | `source <file>` | Execute a list of REPL commands |
+| `time` / `noecho` | Toggle command timing / sourced-command echo |
 | `help` | Show command help |
 | `exit` / `quit` | Tear down and exit |
 
-Host commands are interpreted with `/bin/sh -c` inside the host namespace,
-so pipes, redirection and shell syntax work. There is no persistent shell per
-host, so `cd` and shell variables do not survive between commands.
+Host commands are interpreted with `/bin/sh -c` inside the host namespace, so pipes,
+redirection and shell syntax work. There is no persistent shell per host.
 
 ---
 
 ## Tutorial 2: define the topology in Rust
 
-Use the **`nanonet`** crate when you want programmatic control instead of a
-YAML file: custom test harnesses, dynamic topology changes, integration with
-your own tools, or embedding emulation in a larger Rust application.
-
-### 1. Create a project
-
-```bash
-cargo new nanonet-demo
-cd nanonet-demo
-cargo add nanonet
-```
-
-Your `Cargo.toml` should contain:
-
-```toml
-[package]
-name = "nanonet-demo"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-nanonet = "0.2"
-```
-
-### 2. Write the topology
-
-Replace `src/main.rs` with:
-
 ```rust
 use std::time::Duration;
 
-use nanonet::config::{LinkParams, SwitchType};
+use nanonet::config::{ControllerSpec, LinkParams, MacPolicy, SwitchType};
 use nanonet::runtime::Runtime;
 use nanonet::topology::Topology;
 
@@ -323,6 +316,8 @@ fn main() -> nanonet::Result<()> {
     let topology = Topology::new()
         .with_name("rust-demo")
         .with_ipbase("10.10.0.0/16")
+        .with_mac_policy(MacPolicy::Sequential)
+        .with_static_arp(true)
         .add_host("h1", "10.10.0.1/24", 24)
         .add_host("h2", "10.10.0.2/24", 24)
         .add_switch("s1", SwitchType::LinuxBridge)
@@ -333,21 +328,14 @@ fn main() -> nanonet::Result<()> {
                 bandwidth_kbps: Some(10_000),
                 delay: Some(Duration::from_millis(5)),
                 jitter: Some(Duration::from_millis(1)),
-                loss: None,
-                corrupt: None,
-                reorder: None,
+                max_queue_size: Some(100),
+                ..LinkParams::default()
             },
         )
         .connect("h2", "s1")
         .build()?;
 
     let runtime = Runtime::deploy(topology)?;
-
-    println!(
-        "deployed {} hosts and {} links",
-        runtime.hosts().len(),
-        runtime.links().len()
-    );
 
     let summary = runtime.ping_all(2);
     println!("pingall: {}/{} passed", summary.passed, summary.total);
@@ -357,111 +345,113 @@ fn main() -> nanonet::Result<()> {
         .expect("h1 must exist")
         .run_shell("ping -c 3 10.10.0.2")?;
 
-    println!("Press Enter to tear down...");
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line)?;
+    // Replace or clear link shaping at runtime.
+    runtime.set_link_params(
+        "h1",
+        "s1",
+        &LinkParams {
+            delay: Some(Duration::from_millis(50)),
+            loss: Some(1.0),
+            ..LinkParams::default()
+        },
+    )?;
+    runtime.set_link_params("h1", "s1", &LinkParams::default())?;
 
-    // `runtime` is dropped here: namespaces, bridges, veths and state are
-    // cleaned up automatically.
+    // OVS switches are created through OVSDB; controllers can be remote or spawned.
+    let ovs = Topology::new()
+        .add_host("h1", "10.30.0.1", 24)
+        .add_host("h2", "10.30.0.2", 24)
+        .add_switch("s1", SwitchType::OpenvSwitch { controller: None })
+        .with_controller(ControllerSpec::Remote {
+            target: "tcp:127.0.0.1:6653".into(),
+        })
+        .connect("h1", "s1")
+        .connect("h2", "s1")
+        .build()?;
+    let ovs_runtime = Runtime::deploy(ovs)?;
+    println!("ovs bridges: {}", ovs_runtime.bridges().len());
+    drop(ovs_runtime);
+
+    // `runtime` is dropped here and tears everything down automatically.
     Ok(())
 }
 ```
 
-### 3. Build as your user, run as root
+Notable library APIs:
 
-Do not run `cargo run` under `sudo`; build first, then run the binary with
-the required privileges:
-
-```bash
-cargo build
-sudo ./target/debug/nanonet-demo
-```
-
-The library performs the same native operations as the CLI:
-
-- `Topology` is the declarative blueprint. Builder errors are collected and
-  returned by `build()`, so invalid topologies never panic.
-- `Runtime::deploy()` creates namespaces, bridges, veths and qdiscs.
-- `Runtime` implements `Drop`, so a normal return or an error unwinds the
-  topology automatically.
-- `Runtime::ping_all()`, `Runtime::ping_pair()`, `Runtime::host()`,
-  `Runtime::set_link_state()` and `Runtime::set_link_params()` let you drive
-  the running emulation from Rust.
-
-### 4. Control the running topology
-
-A few useful operations:
-
-```rust
-// Run a command in a host and inherit stdio.
-runtime
-    .host("h1")
-    .expect("h1 must exist")
-    .run_shell("ip addr")?;
-
-// Disable and re-enable every link between h1 and s1.
-runtime.set_link_state("h1", "s1", false)?;
-runtime.set_link_state("h1", "s1", true)?;
-
-// Replace link shaping at runtime.
-let params = LinkParams {
-    delay: Some(Duration::from_millis(50)),
-    loss: Some(1.0),
-    ..LinkParams::default()
-};
-runtime.set_link_params("h1", "s1", &params)?;
-```
-
-### Library notes
-
-- The crate is published as **`nanonet`** even though its source directory is
-  `crates/nanonet-core`.
-- Deployment requires root, exactly like the CLI.
-- `ping_all`/`ping_pair` invoke the system `ping` inside each namespace.
-- In a library process, Ctrl-C or `SIGKILL` prevents `Drop` from running.
-  A provisional state file is written before deployment, so leftovers can be
-  removed with `sudo "$(command -v nanonet)" clean`.
-- Use `Runtime::deploy()` in a scope where you control shutdown, or install
-  your own signal handler and call `runtime.teardown()`.
+- `Topology`: `.with_ipbase6()`, `.with_prefix_len()`, `.with_mac_policy()`,
+  `.with_static_arp()`, `.with_controller()`, `.with_nat()`,
+  `.from_template("linear,3,2", SwitchType::LinuxBridge)`, `.override_switch_type()`,
+  `.override_link_params()`.
+- `Runtime`: `.deploy()`, `.hosts()`, `.bridges()`, `.controllers()`, `.links()`,
+  `.host()`, `.switch()`, `.set_link_state()`, `.set_link_params()`,
+  `.set_switch_controller()`, `.ping_all()`, `.ping_pair()`, `.iperf_pair()`,
+  `.iperf_udp_pair()`, `.nat_gateway()`, `.teardown()`, RAII `Drop`.
+- `Host`: `.namespace()`, `.interfaces()`, `.ip()`, `.ipv6()`, `.gateway()`, `.mac()`,
+  `.run_shell()`, `.spawn_shell()`, `.spawn_shell_to_file()`, `.output_shell()`,
+  `.spawn_program()`, `.run_program()`, `.wait_listening()`, `.ping()`,
+  `.add_neighbour()`.
+- `nanonet::runtime::ovs`: native OVSDB helpers (`create_bridge`, `delete_bridge`,
+  `add_port`, `remove_port`, `set_controller`, `set_fail_mode`, `set_stp`, `show`, ...).
+- `nanonet::runtime::NatGateway`: routed NAT gateway setup and cleanup.
+- `nanonet::topology::templates::TopoSpec`: parse and build built-in templates.
 
 ---
 
 ## How nanonet works
 
-When you deploy a topology, nanonet translates the blueprint into native Linux
-kernel primitives.
-
 ### Hosts
 
-A **Host** is a persistent Linux **network namespace** (`netns`). Each host
-gets its own isolated loopback interface, routing table, firewall rules and
-network interfaces. Commands are executed inside the namespace with the
-`setns` system call.
+A **Host** is a persistent Linux **network namespace** (`netns`) backed by a bind
+mount in `/run/netns`. Each host gets its own loopback, routing table, firewall rules
+and network interfaces. Commands execute inside the namespace with `setns`.
 
 ### Switches
 
-A **Switch** is a Linux bridge in the root namespace. The bridge performs
-normal Layer 2 learning and forwarding. Each switch port is a veth interface
-named after the switch and its port number, for example `s1-eth1`.
+- **Linux bridge** (`LinuxBridge`): a Linux bridge in the root namespace with
+  `s1-ethN` ports.
+- **Open vSwitch** (`OpenvSwitch`): nanonet speaks the **OVSDB JSON-RPC protocol**
+  directly over `/var/run/openvswitch/db.sock` (or `NANONET_OVS_DB_SOCK`) to create
+  bridges, ports, interfaces, controllers and fail modes, then manages veth ports
+  and traffic shaping natively. `ovs-vsctl` and `ovs-ofctl` are not invoked.
 
-**Open vSwitch / SDN:** OVS is parsed by the YAML loader but is not
-implemented yet. Deploying a topology with an `OpenvSwitch` node returns an
-explicit "unsupported feature" error. Native OVSDB/OpenFlow support is on the
-roadmap.
+### Controllers and SDN
+
+Controller specs support:
+
+- `default` / `standalone`: OVS standalone learning (no external controller)
+- `none`: no controller configuration
+- `remote,ip=127.0.0.1,port=6653` or `remote,target=tcp:...`: attach OVS to a
+  remote OpenFlow controller (`fail_mode=secure`)
+- `cmd=<command>,ip=...,port=...`: spawn a controller process, wait for its TCP
+  target to listen, connect switches to it, and kill it during teardown.
+
+Per-switch `controller` fields in YAML override the topology-level controller.
 
 ### Links and traffic control
 
-Each link is a **veth pair**. One end is moved into the host namespace; the
-other stays in the root namespace attached to the bridge.
+Each link is a **veth pair**. Link characteristics are applied natively via rtnetlink
+and **netem** (`TCA_OPTIONS` encoded directly): bandwidth (netem rate), latency,
+jitter, packet loss, corruption, reordering and `max_queue_size`. Link shaping can be
+replaced or cleared at runtime (`set_link_params` / REPL `link ... clear`).
 
-Link characteristics are applied natively through Linux **traffic control**
-and **netem**. Nanonet encodes the qdisc directly in netlink messages; it does
-not spawn `tc`. Supported emulation includes bandwidth shaping, latency,
-jitter, packet loss, corruption and reordering.
+### IPv6, MAC/ARP, NAT and state
 
-All setup and teardown is done through `setns`/`mount` and rtnetlink. The only
-external programs used are the workload commands the user asks to run inside a
-host (for example `ping` or `iperf`), never `ip`, `tc` or `brctl`.
+- IPv6 auto-allocation from `ipbase6`; explicit IPv6 addresses and gateways supported.
+- Sequential MAC policy (`--mac`), static ARP/NDP entries (`--arp`).
+- NAT gateway node (`nat0`) with an upstream veth to the root namespace, topology
+  routes, forwarding, and saved/restored `ip_forward`. Masquerade is configured with
+  `iptables` or `nft` when available; routing/forwarding itself is native.
+- Crash-recovery state in `/run/nanonet` records hosts, bridges, OVS bridges, links,
+  NAT cleanup data and owning process start time. Teardown kills processes left in
+  host namespaces and removes root-side veth ends explicitly.
+
+### Native invariants
+
+Production setup and teardown does not invoke `ip`, `tc`, `brctl`, `ip netns`,
+`ovs-vsctl`, or `ovs-ofctl`. OVSDB is spoken natively. The only subprocesses are
+user workloads (`ping`, `iperf`, `/bin/sh -c ...`, `xterm`, `tcpdump`, spawned
+controllers) and optional `iptables`/`nft` for NAT masquerade when installed.
 
 ---
 
@@ -469,59 +459,61 @@ host (for example `ping` or `iperf`), never `ip`, `tc` or `brctl`.
 
 ### `sudo: nanonet: command not found`
 
-`cargo install` puts binaries in `~/.cargo/bin`, which is often not in root's
-`PATH`. Use:
+`cargo install` puts binaries in `~/.cargo/bin`, often absent from root's `PATH`:
 
 ```bash
 sudo "$(command -v nanonet)" up topology.yaml
 ```
 
-or:
-
-```bash
-sudo env "PATH=$PATH" nanonet up topology.yaml
-```
-
 ### `not running as root`
 
-Run the deployment with `sudo`. `nanonet validate` works without root.
+Run deployment with `sudo`; `nanonet validate` works without root.
 
-### `namespace 'h1' already exists`
-
-A previous run was interrupted. Clean up state and resources:
+### `namespace 'h1' already exists` or stale resources
 
 ```bash
 sudo "$(command -v nanonet)" list
 sudo "$(command -v nanonet)" clean
 ```
 
-If the owning process is still active, `clean` skips it unless you pass
-`--force`.
+If the owning process is still active, `clean` skips it unless `--force` is passed.
+Process start times are recorded to avoid PID-reuse false positives.
 
-### `ping: command not found`
+### OVS errors
 
-Install `iputils-ping` (Debian/Ubuntu) or your distribution's equivalent.
-`pingall` and `pingpair` use the system `ping` binary inside each host.
+Start `ovsdb-server` and `ovs-vswitchd` on the host, or point `NANONET_OVS_DB_SOCK`
+at a private OVSDB socket.
 
-### Deployment fails with an Open vSwitch error
+### `ping` / `iperf` / `iperf3` missing
 
-OVS is not implemented in this release. Use `switch_type: LinuxBridge` or
-remove the OVS node.
+Install `iputils-ping` and `iperf`/`iperf3`. `pingall`/`pingpair` use the system
+`ping`; throughput tests prefer `iperf` and fall back to `iperf3`.
+
+### NAT external connectivity
+
+The NAT node and routing/forwarding are native. For masquerade install `iptables` or
+`nft`; without either, the NAT gateway can still route to networks reachable from
+the root namespace that have return routes.
 
 ---
 
-## Current limitations
+## Compatibility and current limitations
 
-- Linux bridges only; Open vSwitch is not implemented yet.
-- IPv4 automatic addressing; explicit IPv6 addresses are accepted, but
-  automatic IPv6 allocation is not implemented.
-- Each host command runs on demand; there is no persistent per-host shell,
-  so `cd` and shell variables do not survive between host commands.
-- `<host>` commands are interpreted by `/bin/sh -c`, matching Mininet's
-  command behavior inside the namespace.
-- Routers and default routes are not configured yet; hosts receive connected
-  routes from their address assignment.
-- Bandwidth shaping uses netem's rate support rather than TBF/HTB classes.
+See [`docs/mininet_compat.md`](docs/mininet_compat.md) for the detailed feature
+matrix. Highlights:
+
+- Linux bridges and Open vSwitch (via native OVSDB) are supported; OVS VLAN/tag/trunk
+  configuration is not exposed yet.
+- Controllers: standalone, remote target and spawned process; `dpctl dump-flows` and
+  `ovs-ofctl` flow manipulation are not implemented yet.
+- IPv4 and IPv6 automatic addressing are supported; IPv6 gateway/NAT masquerade is
+  limited to explicit configuration.
+- No persistent per-host shell (`cd`/variables do not survive between host commands).
+- No CPU cgroups (`CPULimitedHost`), `privateDirs`, `miniedit` GUI, or wireless
+  (mininet-wifi) support.
+- Routers/default routes can be configured per host via `gateway`; dynamic routing
+  protocols are not built in.
+- Bandwidth shaping uses netem rate rather than TBF/HTB classes.
 
 ---
 
@@ -529,14 +521,17 @@ remove the OVS node.
 
 ```text
 nanonet/
-├── assets/                 # Design assets and project icons
+├── assets/                      # Design assets
 ├── crates/
-│   ├── nanonet-core/       # Library published as `nanonet`
-│   │   ├── src/topology.rs # Blueprint, YAML parsing, validation
-│   │   └── src/runtime/    # Namespaces, netlink, hosts, bridges, links, tc
-│   └── nanonet-cli/        # CLI published as `nanonet-cli`, binary `nanonet`
-├── docs/                   # Architecture notes
-├── examples/               # YAML topology examples
+│   ├── nanonet-core/            # Library published as `nanonet`
+│   │   ├── src/topology.rs      # Blueprint, YAML parsing, validation, address allocation
+│   │   ├── src/topology/        # Template builders (single/linear/tree/torus)
+│   │   ├── src/config.rs        # Host/switch/link/controller configuration types
+│   │   └── src/runtime/         # Namespaces, rtnetlink, hosts, switches, OVSDB,
+│   │                            # controllers, netem, NAT, state, exec
+│   └── nanonet-cli/             # CLI published as `nanonet-cli`, binary `nanonet`
+├── docs/                        # Architecture and compatibility notes
+├── examples/                    # YAML topology examples
 └── README.md
 ```
 
@@ -545,19 +540,15 @@ nanonet/
 ## Development
 
 ```bash
-# Format, lint and test
+# Format, lint and unit/integration tests
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# Deploy an example (requires root)
-cargo build --release
-sudo ./target/release/nanonet up examples/topology.yaml --test pingall
-```
+# Root/user-namespace runtime integration tests
+unshare -Urmn cargo test -p nanonet --test runtime -- --ignored --test-threads=1
 
-The integration smoke test can also run without root inside a user namespace:
-
-```bash
+# Smoke test deployment without root inside a user namespace
 mkdir -p /tmp/nanonet/netns /tmp/nanonet/run
 unshare -Urmn env \
   NANONET_NETNS_DIR=/tmp/nanonet/netns \
@@ -565,24 +556,22 @@ unshare -Urmn env \
   target/debug/nanonet up examples/topology.yaml --test pingall
 ```
 
-`NANONET_NETNS_DIR` and `NANONET_RUN_DIR` override the default `/run/netns`
-and `/run/nanonet` directories. They exist for testing; production runs
-should use the defaults.
-
-See [`docs/architecture.md`](docs/architecture.md) for implementation details.
+`NANONET_NETNS_DIR` and `NANONET_RUN_DIR` override `/run/netns` and `/run/nanonet`
+for tests; production runs should use defaults. `NANONET_OVS_DB_SOCK` overrides the
+OVSDB socket path. The CLI test suite includes optional private OVSDB/vSwitchd smoke
+tests when those tools are available.
 
 ### Publishing a release
 
-The library must be published before the CLI, because the CLI depends on the
-published `nanonet` version:
+Publish the library before the CLI:
 
 ```bash
 cargo publish -p nanonet
 cargo publish -p nanonet-cli
 ```
 
-Keep the version in `crates/nanonet-core/Cargo.toml` and the `nanonet`
-dependency version in `crates/nanonet-cli/Cargo.toml` aligned.
+Keep versions in `crates/nanonet-core/Cargo.toml` and the `nanonet` dependency version
+in `crates/nanonet-cli/Cargo.toml` aligned.
 
 ---
 

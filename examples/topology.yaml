@@ -27,13 +27,8 @@ nodes:
     type: Switch
     switch_type: LinuxBridge
 
-  # Open vSwitch is parsed but not implemented yet. A deployment containing
-  # this node fails with a clear "unsupported feature" error.
-  #
-  # - name: s3
-  #   type: Switch
-  #   switch_type: OpenvSwitch
-  #   controller: "tcp:127.0.0.1:6633"
+  # Open vSwitch switches are supported via native OVSDB; see
+  # examples/openvswitch.yaml for a complete example.
 
 links:
   - node_a: h1
@@ -41,6 +36,7 @@ links:
     bw: 10           # Mbps
     delay: 2ms
     jitter: 1ms
+    max_queue_size: 100
   - node_a: h2
     node_b: s2
   - node_a: h3
