@@ -112,7 +112,7 @@ The workflow supports two authentication methods automatically:
   `CARGO_REGISTRY_TOKEN` (Settings → Secrets and variables → Actions).
 - **Trusted publishing (no long-lived token):** once each crate exists on
   crates.io, configure a Trusted Publisher for it in the crate's crates.io
-  settings with GitHub repository `nanonet-project/nanonet`, workflow
+  settings with GitHub repository `nanonet-dev/nanonet`, workflow
   `release.yml`, environment left empty. Remove the `CARGO_REGISTRY_TOKEN`
   secret; the workflow then uses `rust-lang/crates-io-auth-action` via GitHub
   OIDC (`id-token: write`). A brand-new crate still needs one token-based

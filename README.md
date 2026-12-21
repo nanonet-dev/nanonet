@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/nanonet-project/nanonet/refs/heads/main/assets/nanonet.svg" alt="nanonet logo" width="120" height="120">
+  <img src="https://raw.githubusercontent.com/nanonet-dev/nanonet/refs/heads/main/assets/nanonet.svg" alt="nanonet logo" width="120" height="120">
 </p>
 
 <h1 align="center">nanonet</h1>
@@ -17,7 +17,7 @@
 > **Beta:** APIs and topology formats may still change between releases.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/nanonet-project/nanonet/refs/heads/main/assets/nanonet-terminal.svg" alt="nanonet terminal session: validate a topology, deploy rootless and run an iperf test" width="880">
+  <img src="https://raw.githubusercontent.com/nanonet-dev/nanonet/refs/heads/main/assets/nanonet-terminal.svg" alt="nanonet terminal session: validate a topology, deploy rootless and run an iperf test" width="880">
 </p>
 
 <p align="center">

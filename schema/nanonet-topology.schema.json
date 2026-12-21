@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://nanonet-project.github.io/nanonet-topology.schema.json",
+  "$id": "https://nanonet-dev.github.io/nanonet-topology.schema.json",
   "title": "nanonet topology",
   "type": "object",
   "required": ["nodes"],
