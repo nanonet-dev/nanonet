@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>nanonet — Linux network emulator</title>
+    <meta
+      name="description"
+      content="A Linux network emulator written in Rust. Hosts are network namespaces, switches are Linux bridges or Open vSwitch bridges, and links are veth pairs with netem."
+    />
+    <link rel="icon" href="assets/nanonet.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#14161a" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="nanonet" />
+    <meta property="og:title" content="nanonet — Linux network emulator" />
+    <meta
+      property="og:description"
+      content="A Linux network emulator written in Rust. Hosts are network namespaces, switches are Linux bridges or Open vSwitch bridges, and links are veth pairs with netem."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="nanonet — Linux network emulator" />
+    <meta
+      name="twitter:description"
+      content="A Linux network emulator written in Rust using namespaces, rtnetlink, netem and OVSDB."
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --background: #14161a;
+        --foreground: #e6e8eb;
+        --muted: #a2a8b0;
+        --card: #1b1e24;
+        --border: #2c313a;
+        --accent: #7cc79c;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        padding: 2rem 1.25rem;
+        background: var(--background);
+        color: var(--foreground);
+        font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .page {
+        width: 100%;
+        max-width: 760px;
+        margin: auto;
+      }
+      main { text-align: center; }
+      .logo { width: 72px; height: 72px; }
+      h1 {
+        margin: 0.5rem 0 0;
+        font-size: clamp(2rem, 6vw, 2.6rem);
+        letter-spacing: -0.02em;
+      }
+      .tagline {
+        max-width: 42rem;
+        margin: 0.35rem auto 0;
+        color: var(--muted);
+      }
+      .section-label {
+        margin: 2rem 0 0.6rem;
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .tabs {
+        display: flex;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0 auto 0.6rem;
+        border-bottom: 1px solid var(--border);
+        overflow-x: auto;
+      }
+      .tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.45rem 0.75rem;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.9rem;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .tab:hover { color: var(--foreground); }
+      .tab[aria-selected='true'] {
+        color: var(--foreground);
+        border-bottom-color: var(--accent);
+      }
+      .install {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      code, pre {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .install code {
+        display: flex;
+        align-items: center;
+        flex: 0 1 auto;
+        width: fit-content;
+        min-width: 0;
+        max-width: 100%;
+        height: 3.5rem;
+        padding: 0 0.95rem;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        font-size: 0.92rem;
+        text-align: left;
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+      .install button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 auto;
+        height: 3.5rem;
+        padding: 0 1.1rem;
+        white-space: nowrap;
+      }
+      button {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        color: var(--foreground);
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+        text-underline-offset: 2px;
+      }
+      a:hover { text-decoration: underline; }
+      a:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .note {
+        max-width: 38rem;
+        margin: 0.65rem auto 0;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .note code { color: var(--foreground); }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 1.25rem;
+        margin: 1.75rem 0;
+      }
+      .shot {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin-top: 1.5rem;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--card);
+        overflow: hidden;
+      }
+      .warning {
+        max-width: 38rem;
+        margin: 1.5rem auto 0;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      footer {
+        margin-top: 2.5rem;
+        color: var(--muted);
+        font-size: 0.85rem;
+        text-align: center;
+      }
+      footer p { margin: 0; }
+      footer a {
+        color: inherit;
+        text-decoration: underline;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      @media (max-width: 520px) {
+        .install code { flex: 1 1 100%; width: auto; font-size: 0.82rem; }
+        .install button { flex: 1 1 100%; height: 2.75rem; }
+        .install code { height: 3.25rem; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <main>
+        <header>
+          <img class="logo" src="assets/nanonet.svg" alt="" width="72" height="72" />
+          <h1>nanonet</h1>
+          <p class="tagline">
+            A Linux network emulator written in Rust. Hosts are network namespaces,
+            switches are Linux bridges or Open vSwitch bridges, and links are veth pairs
+            shaped with netem.
+          </p>
+        </header>
+
+        <section aria-labelledby="install-label">
+          <h2 class="section-label" id="install-label">Install</h2>
+          <div class="tabs" role="tablist" aria-label="Install method">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-cli"
+              aria-selected="true"
+              aria-controls="install-panel"
+              tabindex="0"
+            >
+              CLI
+            </button>
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-crate"
+              aria-selected="false"
+              aria-controls="install-panel"
+              tabindex="-1"
+            >
+              Rust crate
+            </button>
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-source"
+              aria-selected="false"
+              aria-controls="install-panel"
+              tabindex="-1"
+            >
+              From source
+            </button>
+          </div>
+          <div id="install-panel" role="tabpanel" aria-labelledby="tab-cli" tabindex="0">
+            <div class="install">
+              <code id="command">cargo install nanonet-cli</code>
+              <button type="button" id="copy" aria-label="Copy CLI install command">Copy</button>
+              <span id="copy-status" class="sr-only" aria-live="polite"></span>
+            </div>
+            <p class="note" id="install-note">
+              Installs the <code>nanonet</code> binary. Root is required for deployment;
+              <code>nanonet validate</code> works without root.
+            </p>
+            <noscript>
+              <p class="note">
+                Rust crate: <code>cargo add nanonet</code><br />
+                From source: <code>cargo install --path crates/nanonet-cli</code>
+              </p>
+            </noscript>
+          </div>
+          <p class="note">
+            Then run <code>sudo "$(command -v nanonet)" up --topo single,4 --test pingall</code>.
+          </p>
+        </section>
+
+        <nav class="links" aria-label="Project links">
+          <a href="https://github.com/nanonet-project/nanonet">GitHub</a>
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/README.md">README</a>
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/architecture.md">Architecture</a>
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/mininet_compat.md">Compatibility</a>
+        </nav>
+
+        <img
+          class="shot"
+          src="assets/nanonet-terminal.svg"
+          width="1000"
+          height="560"
+          loading="lazy"
+          decoding="async"
+          alt="nanonet terminal showing validate, deploy and pingall output"
+        />
+
+        <p class="warning">
+          Early beta software: APIs and YAML fields may change. Deployment requires root
+          and changes kernel network state. Use <code>nanonet clean</code> to remove
+          leftovers from an interrupted run.
+        </p>
+      </main>
+
+      <footer>
+        <p>
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/LICENSE">MIT licensed</a> ·
+          <a href="https://github.com/nanonet-project/nanonet">github.com/nanonet-project/nanonet</a>
+        </p>
+      </footer>
+    </div>
+    <script>
+      const methods = {
+        cli: {
+          command: 'cargo install nanonet-cli',
+          note: 'Installs the nanonet binary. Root is required for deployment; nanonet validate works without root.',
+          label: 'CLI',
+        },
+        crate: {
+          command: 'cargo add nanonet',
+          note: 'Rust library published as nanonet. Define topologies with Topology and runtime with Runtime.',
+          label: 'Rust crate',
+        },
+        source: {
+          command: 'cargo install --path crates/nanonet-cli',
+          note: 'Build and install the CLI from a local checkout of the repository.',
+          label: 'From source',
+        },
+      };
+
+      const tabs = [...document.querySelectorAll('[role="tab"]')];
+      const panel = document.getElementById('install-panel');
+      const command = document.getElementById('command');
+      const note = document.getElementById('install-note');
+      const button = document.getElementById('copy');
+      const status = document.getElementById('copy-status');
+      let copyTimer;
+
+      function selectTab(tab) {
+        const method = methods[tab.id.replace('tab-', '')];
+        for (const candidate of tabs) {
+          const selected = candidate === tab;
+          candidate.setAttribute('aria-selected', String(selected));
+          candidate.tabIndex = selected ? 0 : -1;
+        }
+        panel.setAttribute('aria-labelledby', tab.id);
+        command.textContent = method.command;
+        note.textContent = method.note;
+        button.setAttribute('aria-label', `Copy ${method.label} install command`);
+        button.textContent = 'Copy';
+        status.textContent = '';
+        clearTimeout(copyTimer);
+      }
+
+      for (const [index, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          let next;
+          if (event.key === 'Home') next = tabs[0];
+          else if (event.key === 'End') next = tabs[tabs.length - 1];
+          else {
+            const offset = event.key === 'ArrowRight' ? 1 : -1;
+            next = tabs[(index + offset + tabs.length) % tabs.length];
+          }
+          selectTab(next);
+          next.focus();
+        });
+      }
+
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(command.textContent.trim());
+          button.textContent = 'Copied';
+          status.textContent = 'Install command copied to the clipboard.';
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(command);
+          const selection = window.getSelection();
+          if (selection) {
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
+          button.textContent = 'Selected';
+          status.textContent = 'Could not access the clipboard. The command is selected; copy it manually.';
+        }
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => {
+          button.textContent = 'Copy';
+        }, 2000);
+      });
+    </script>
+  </body>
+</html>

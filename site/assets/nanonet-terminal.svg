@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" role="img" aria-label="nanonet terminal session showing validate, deploy and pingall output">
+  <defs>
+    <style>
+      .bg { fill: #0d1014; }
+      .bar { fill: #151a20; }
+      .line { stroke: #2c313a; stroke-width: 1; }
+      .dot-r { fill: #6b3b3b; }
+      .dot-y { fill: #6b5a35; }
+      .dot-g { fill: #356b4b; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+      .dim { fill: #6f7882; }
+      .text { fill: #d6dae0; }
+      .prompt { fill: #7cc79c; }
+      .ok { fill: #7cc79c; }
+    </style>
+  </defs>
+  <rect class="bg" x="1" y="1" width="998" height="558" rx="12" fill="#0d1014" stroke="#2c313a"/>
+  <path class="bar" d="M1 12 Q1 1 12 1 H988 Q999 1 999 12 V38 H1 Z"/>
+  <circle class="dot-r" cx="24" cy="20" r="5"/>
+  <circle class="dot-y" cx="42" cy="20" r="5"/>
+  <circle class="dot-g" cx="60" cy="20" r="5"/>
+  <text class="mono dim" x="500" y="24" text-anchor="middle" font-size="12">nanonet — topology example</text>
+  <line class="line" x1="1" y1="38" x2="999" y2="38"/>
+
+  <g class="mono">
+    <text x="32" y="76"><tspan class="prompt">$</tspan><tspan class="text"> nanonet validate examples/topology.yaml</tspan></text>
+    <text class="text" x="32" y="104">*** topology 'example': 3 host(s), 2 switch(es), 4 link(s)</text>
+    <text class="dim" x="32" y="128">    host   h1 10.0.0.1/24</text>
+    <text class="dim" x="32" y="152">    host   h2 10.0.0.2/24</text>
+    <text class="dim" x="32" y="176">    host   h3 10.0.0.3/24</text>
+    <text class="dim" x="32" y="200">    switch s1 (linux_bridge)</text>
+    <text class="dim" x="32" y="224">    switch s2 (linux_bridge)</text>
+    <text class="text" x="32" y="248">*** topology is valid</text>
+
+    <text x="32" y="300"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up examples/topology.yaml --test pingall</tspan></text>
+    <text class="text" x="32" y="328">*** deployed 3 host(s), 2 bridge(s), 4 link(s)</text>
+    <text class="text" x="32" y="352">*** Ping: testing all host pairs</text>
+    <text class="ok" x="32" y="376">*** Results: 3/3 passed</text>
+
+    <text x="32" y="428"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up --topo single,2 --test iperf</tspan></text>
+    <text class="text" x="32" y="456">*** deployed 2 host(s), 1 bridge(s), 2 link(s)</text>
+    <text class="ok" x="32" y="480">*** iperf: h1 -&gt; h2: 19500.00 Mbits/sec</text>
+
+    <text class="dim" x="32" y="532">NANONET_NETNS_DIR=/tmp/nanonet/netns  ·  NANONET_RUN_DIR=/tmp/nanonet/run</text>
+  </g>
+</svg>
