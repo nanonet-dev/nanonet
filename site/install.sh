@@ -129,4 +129,5 @@ esac
 printf '\nNext steps:\n'
 printf '  nanonet doctor\n'
 printf '  nanonet validate topology.yaml\n'
-printf '  nanonet --rootless up topology.yaml    # or use sudo\n'
+printf '  sudo "%s/nanonet" up topology.yaml\n' "$install_dir"
+printf '  nanonet --rootless up topology.yaml    # if user namespaces are enabled\n'

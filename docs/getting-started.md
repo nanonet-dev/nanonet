@@ -104,8 +104,9 @@ changing the kernel.
 
 ## Deploy
 
-Deployment needs root. If `nanonet` was installed with `cargo install`, its
-binary is in `~/.cargo/bin`, which is often not on root's `PATH`:
+Deployment needs root. The installer and `cargo install` place the binary in a
+user directory (`~/.local/bin` or `~/.cargo/bin`), which is often not on root's
+`PATH`:
 
 ```bash
 sudo "$(command -v nanonet)" up topology.yaml

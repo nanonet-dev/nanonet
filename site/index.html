@@ -161,7 +161,10 @@
         <p class="muted">
           Supports Linux release binaries and verifies <code>SHA256SUMS</code>. Installs to
           <code>~/.local/bin</code> for regular users or <code>/usr/local/bin</code> as root; use
-          <code>NANONET_INSTALL_DIR</code> or <code>NANONET_VERSION</code> to override.
+          <code>NANONET_INSTALL_DIR</code> or <code>NANONET_VERSION</code> to override. When the
+          binary is in a user directory, run root deployments with
+          <code>sudo "$(command -v nanonet)" ...</code> because <code>sudo</code> resets
+          <code>PATH</code>.
         </p>
         <p>Or install with Cargo and add the Rust library to a project:</p>
 <pre><code># CLI binary (`nanonet`)

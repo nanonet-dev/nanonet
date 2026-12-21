@@ -27,7 +27,9 @@ pub enum Error {
     #[error("unsupported feature: {0}")]
     Unsupported(String),
 
-    #[error("not running as root (network namespaces require CAP_NET_ADMIN and CAP_SYS_ADMIN)")]
+    #[error(
+        "not running as root (network namespaces require CAP_NET_ADMIN and CAP_SYS_ADMIN); retry with sudo \"$(command -v nanonet)\" or --rootless"
+    )]
     NotRoot,
 }
 

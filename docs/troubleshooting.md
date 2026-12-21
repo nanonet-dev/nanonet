@@ -2,12 +2,22 @@
 
 ## `sudo: nanonet: command not found`
 
-`cargo install` places binaries in `~/.cargo/bin`, which is often absent from
-root's `PATH`. Invoke the absolute path:
+Both the installer (`~/.local/bin`) and `cargo install` (`~/.cargo/bin`) put
+the binary in a user directory that `sudo` normally removes from `PATH`. Invoke
+the path resolved by your user's shell:
 
 ```bash
 sudo "$(command -v nanonet)" up topology.yaml
 ```
+
+Alternatively, install a system-wide copy in `/usr/local/bin`:
+
+```bash
+sudo install -m 0755 "$(command -v nanonet)" /usr/local/bin/nanonet
+```
+
+Then `sudo nanonet up topology.yaml` works directly, as does
+`sudo nanonet upgrade`.
 
 ## `not running as root`
 

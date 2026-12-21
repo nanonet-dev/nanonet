@@ -136,9 +136,9 @@ On kernels with unprivileged user and network namespaces, omit `sudo` and use:
 nanonet --rootless up topology.yaml --test pingall
 ```
 
-If `nanonet` was installed with `cargo install`, the binary lives in
-`~/.cargo/bin`, which is often not on root's `PATH`; that is why the examples
-use `sudo "$(command -v nanonet)"`.
+If `nanonet` lives in a user directory such as `~/.local/bin` or `~/.cargo/bin`,
+it is often not on root's `PATH`; that is why the examples use
+`sudo "$(command -v nanonet)"`.
 
 ## Experiments and automation
 
