@@ -1,0 +1,132 @@
+#!/bin/sh
+# Install prebuilt nanonet release binaries on Linux.
+#
+# Usage:
+#   curl -fsSL https://nanonet.dev/install.sh | sh
+#
+# Environment overrides:
+#   NANONET_VERSION      Release tag to install (default: latest release)
+#   NANONET_INSTALL_DIR  Directory to install the binary into
+#                        (default: ~/.local/bin, or /usr/local/bin as root)
+
+set -eu
+
+REPO="nanonet-dev/nanonet"
+
+fail() {
+    printf 'nanonet installer: %s\n' "$*" >&2
+    exit 1
+}
+
+need() {
+    command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
+}
+
+need curl
+need tar
+need awk
+
+case "$(uname -s)" in
+    Linux) ;;
+    *) fail "only Linux is supported (detected $(uname -s))" ;;
+esac
+
+case "$(uname -m)" in
+    x86_64|amd64) ARCH="x86_64" ;;
+    aarch64|arm64) ARCH="aarch64" ;;
+    *) fail "unsupported architecture: $(uname -m)" ;;
+esac
+
+TARGET="${ARCH}-unknown-linux-gnu"
+
+if command -v sha256sum >/dev/null 2>&1; then
+    hash_file() { sha256sum "$1" | awk '{print $1}'; }
+elif command -v shasum >/dev/null 2>&1; then
+    hash_file() { shasum -a 256 "$1" | awk '{print $1}'; }
+else
+    fail "sha256sum or shasum is required"
+fi
+
+resolve_version() {
+    if [ -n "${NANONET_VERSION:-}" ]; then
+        case "$NANONET_VERSION" in
+            v*) printf '%s\n' "$NANONET_VERSION" ;;
+            *) printf 'v%s\n' "$NANONET_VERSION" ;;
+        esac
+        return 0
+    fi
+
+    latest_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+        "https://github.com/${REPO}/releases/latest")" || return 1
+    tag="${latest_url##*/}"
+    case "$tag" in
+        v[0-9]*) printf '%s\n' "$tag" ;;
+        *) return 1 ;;
+    esac
+}
+
+TAG="$(resolve_version)" || fail "could not determine the latest release version"
+ASSET="nanonet-${TAG}-${TARGET}.tar.gz"
+BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/nanonet-install.XXXXXX")" || fail "could not create temporary directory"
+trap 'rm -rf "$tmp"' 0
+trap 'exit 1' HUP INT TERM
+
+printf 'Downloading nanonet %s (%s)...\n' "$TAG" "$TARGET"
+curl -fsSL --retry 3 -o "$tmp/$ASSET" "$BASE_URL/$ASSET" \
+    || fail "could not download $ASSET (prebuilt binaries may not be available for $TARGET in $TAG)"
+curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$BASE_URL/SHA256SUMS" \
+    || fail "could not download SHA256SUMS"
+
+expected="$(awk -v file="$ASSET" '
+    {
+        name = $2
+        sub(/^\*/, "", name)
+        sub(/^.*\//, "", name)
+        if (name == file) { print $1; exit }
+    }
+' "$tmp/SHA256SUMS")"
+[ -n "$expected" ] || fail "$ASSET is not listed in SHA256SUMS"
+
+actual="$(hash_file "$tmp/$ASSET")"
+[ "$actual" = "$expected" ] || fail "checksum verification failed for $ASSET"
+
+tar -xzf "$tmp/$ASSET" -C "$tmp" || fail "could not extract $ASSET"
+[ -f "$tmp/nanonet" ] || fail "release archive did not contain a nanonet binary"
+
+if [ -n "${NANONET_INSTALL_DIR:-}" ]; then
+    install_dir="$NANONET_INSTALL_DIR"
+elif [ "$(id -u)" -eq 0 ]; then
+    install_dir="/usr/local/bin"
+else
+    [ -n "${HOME:-}" ] || fail "HOME is not set; set NANONET_INSTALL_DIR"
+    install_dir="$HOME/.local/bin"
+fi
+
+mkdir -p "$install_dir" || fail "could not create $install_dir"
+if command -v install >/dev/null 2>&1; then
+    install -m 0755 "$tmp/nanonet" "$install_dir/nanonet" || fail "could not install nanonet into $install_dir"
+else
+    cp "$tmp/nanonet" "$install_dir/nanonet" || fail "could not install nanonet into $install_dir"
+    chmod 0755 "$install_dir/nanonet" || fail "could not mark $install_dir/nanonet executable"
+fi
+
+if ! "$install_dir/nanonet" --version >/dev/null 2>&1; then
+    fail "installed $install_dir/nanonet, but it failed to run on this system"
+fi
+
+printf 'Installed nanonet %s to %s/nanonet\n' "$TAG" "$install_dir"
+
+case ":${PATH:-}:" in
+    *":${install_dir}:"*) ;;
+    *)
+        printf '\n%s is not on your PATH. Add it to your shell profile:\n' "$install_dir"
+        printf '  export PATH="%s:$PATH"\n' "$install_dir"
+        ;;
+esac
+
+printf '\nNext steps:\n'
+printf '  nanonet doctor\n'
+printf '  nanonet validate topology.yaml\n'
+printf '  nanonet --rootless up topology.yaml    # or use sudo\n'

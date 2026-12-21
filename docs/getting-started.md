@@ -6,7 +6,18 @@ another terminal.
 
 ## Install
 
-Install the CLI (it installs the `nanonet` binary):
+Install the prebuilt CLI without Rust or Cargo:
+
+```bash
+curl -fsSL https://nanonet.dev/install.sh | sh
+```
+
+The installer supports Linux release binaries, verifies `SHA256SUMS`, and
+installs to `~/.local/bin` for regular users or `/usr/local/bin` as root.
+Override the destination with `NANONET_INSTALL_DIR` or pin a release with
+`NANONET_VERSION=v0.1.2`.
+
+Or install the CLI with Cargo (it installs the `nanonet` binary):
 
 ```bash
 cargo install nanonet-cli

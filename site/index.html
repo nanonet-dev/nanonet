@@ -156,7 +156,14 @@
 
       <section id="install">
         <h2>Install</h2>
-        <p>Install the CLI or add the Rust library to a project:</p>
+        <p>Install the prebuilt CLI without Rust or Cargo:</p>
+<pre><code>curl -fsSL https://nanonet.dev/install.sh | sh</code></pre>
+        <p class="muted">
+          Supports Linux release binaries and verifies <code>SHA256SUMS</code>. Installs to
+          <code>~/.local/bin</code> for regular users or <code>/usr/local/bin</code> as root; use
+          <code>NANONET_INSTALL_DIR</code> or <code>NANONET_VERSION</code> to override.
+        </p>
+        <p>Or install with Cargo and add the Rust library to a project:</p>
 <pre><code># CLI binary (`nanonet`)
 cargo install nanonet-cli
 

@@ -73,7 +73,7 @@ jobs:
           cp README.md LICENSE dist/stage/
           archive="nanonet-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
           tar -czf "dist/${archive}" -C dist/stage .
-          sha256sum "dist/${archive}" > dist/SHA256SUMS
+          (cd dist && sha256sum "${archive}") > dist/SHA256SUMS
 
       - name: Authenticate with crates.io (trusted publishing)
         id: auth

@@ -53,6 +53,18 @@ links are veth pairs shaped with HTB and netem. Deployment is performed through
 
 ## Install
 
+### One-line installer (no Rust required)
+
+```bash
+curl -fsSL https://nanonet.dev/install.sh | sh
+```
+
+Installs a prebuilt Linux release binary to `~/.local/bin` for regular users or
+`/usr/local/bin` as root. Set `NANONET_INSTALL_DIR` to choose another directory,
+or `NANONET_VERSION=v0.1.2` to pin a release.
+
+### Cargo
+
 ```bash
 # CLI: installs the `nanonet` binary
 cargo install nanonet-cli
