@@ -35,6 +35,8 @@
 - `runtime/state.rs` — crash-recovery state in `/run/nanonet` including hosts,
   bridges, OVS bridges, NAT cleanup data and process start time.
 - `runtime/exec.rs` — `pre_exec` `setns` argv execution for `nanonet exec`.
+- `experiment.rs` — timed scenario parsing/execution, structured checks,
+  metadata and artifact collection.
 - `nanonet-cli` — `clap` commands, signal handling, `ovs-vsctl`/`dpctl` subset,
   monitoring commands and the interactive shell.
 

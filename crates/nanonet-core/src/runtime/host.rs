@@ -18,6 +18,19 @@ pub struct Interface {
     pub mac: [u8; 6],
 }
 
+/// Interface counters read from the kernel statistics sysfs files.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InterfaceCounters {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub rx_packets: u64,
+    pub tx_packets: u64,
+    pub rx_errors: u64,
+    pub tx_errors: u64,
+    pub rx_dropped: u64,
+    pub tx_dropped: u64,
+}
+
 /// Parsed statistics from an ICMP echo measurement.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PingStats {
@@ -305,6 +318,20 @@ impl Host {
         Ok(stats)
     }
 
+    /// Read interface counters from `/proc/net/dev` inside this host's
+    /// namespace. `/proc` is namespace-aware, unlike inherited sysfs mounts.
+    pub fn interface_counters(&self, iface: &str) -> Result<InterfaceCounters> {
+        let output = self.output_shell("cat /proc/net/dev")?;
+        if !output.status.success() {
+            return Err(Error::Command(format!(
+                "cannot read interface counters for '{iface}': {}",
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        parse_proc_net_dev(&text, iface)
+    }
+
     fn command(&self, command: &str) -> Result<(Command, std::fs::File)> {
         if command.trim().is_empty() {
             return Err(Error::Command("empty command".into()));
@@ -314,6 +341,39 @@ impl Host {
         let ns_file = attach_namespace(&mut process, &self.namespace)?;
         Ok((process, ns_file))
     }
+}
+
+pub(crate) fn parse_proc_net_dev(text: &str, iface: &str) -> Result<InterfaceCounters> {
+    for line in text.lines() {
+        let Some((name, data)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim() != iface {
+            continue;
+        }
+        let values: Vec<u64> = data
+            .split_whitespace()
+            .filter_map(|token| token.parse::<u64>().ok())
+            .collect();
+        if values.len() < 12 {
+            break;
+        }
+        // /proc/net/dev: rx_bytes rx_packets rx_errs rx_drop ... (8 columns)
+        // then tx_bytes tx_packets tx_errs tx_drop.
+        return Ok(InterfaceCounters {
+            rx_bytes: values[0],
+            tx_bytes: values[8],
+            rx_packets: values[1],
+            tx_packets: values[9],
+            rx_errors: values[2],
+            tx_errors: values[10],
+            rx_dropped: values[3],
+            tx_dropped: values[11],
+        });
+    }
+    Err(Error::Command(format!(
+        "interface '{iface}' not found in /proc/net/dev"
+    )))
 }
 
 fn parse_ping_stats(text: &str, default_count: u32) -> PingStats {

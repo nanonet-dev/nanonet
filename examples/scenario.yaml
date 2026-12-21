@@ -1,0 +1,44 @@
+# Run with:
+#   nanonet run examples/topology.yaml --scenario examples/scenario.yaml \
+#     --artifacts /tmp/nanonet-run
+#
+# Timed topology mutations plus assertions evaluated after the final step.
+
+name: link-impairment
+duration: 2s
+
+steps:
+  - at: 200ms
+    action: link_down
+    a: h1
+    b: s1
+  - at: 600ms
+    action: link_up
+    a: h1
+    b: s1
+  - at: 800ms
+    action: link_params
+    a: h1
+    b: s1
+    params: delay=5ms,rev_delay=10ms,loss=0
+  - at: 1s
+    action: capture
+    host: h1
+    interface: h1-eth0
+    output: /tmp/nanonet-h1.pcap
+
+checks:
+  - type: ping
+    source: h1
+    target: h2
+    timeout: 2
+  - type: latency_max_ms
+    source: h1
+    target: h2
+    max: 120
+    samples: 4
+  - type: loss_max_percent
+    source: h1
+    target: h2
+    max: 0
+    samples: 4

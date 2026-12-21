@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use nanonet::config::{ControllerSpec, MacPolicy, SwitchType};
+use nanonet::experiment::{Scenario, run_scenario};
 use nanonet::runtime::{Namespace, Runtime, state};
 use nanonet::topology::{Topology, parse_link_params};
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -48,6 +49,26 @@ enum Command {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// Deploy a topology, optionally run a scenario, collect artifacts and tear down.
+    Run(RunArgs),
+}
+
+#[derive(Parser)]
+struct RunArgs {
+    /// YAML topology file.
+    topology: PathBuf,
+    /// Scenario YAML file with timed steps and checks.
+    #[arg(long)]
+    scenario: Option<PathBuf>,
+    /// Directory for experiment artifacts (metadata, topology, stats, host diagnostics).
+    #[arg(long)]
+    artifacts: Option<PathBuf>,
+    /// Override the IPv4 range used for automatic addressing.
+    #[arg(long)]
+    ipbase: Option<String>,
+    /// Override the topology name.
+    #[arg(long)]
+    name: Option<String>,
 }
 
 #[derive(Parser)]
@@ -153,6 +174,7 @@ fn run() -> nanonet::Result<()> {
         Some(Command::List) => command_list(),
         Some(Command::Clean { force }) => command_clean(force),
         Some(Command::Exec { host, command }) => command_exec(&host, &command),
+        Some(Command::Run(args)) => command_run(args),
         None => {
             use clap::CommandFactory;
             Cli::command().print_help()?;
@@ -244,6 +266,76 @@ fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
     }
 
     repl::run(&runtime, shutdown, args.noecho)
+}
+
+fn command_run(args: RunArgs) -> nanonet::Result<()> {
+    let mut topology = Topology::from_yaml(&args.topology)?;
+    if let Some(name) = args.name {
+        topology = topology.with_name(&name);
+    }
+    if let Some(ipbase) = args.ipbase {
+        topology = topology.with_ipbase(&ipbase);
+    }
+    let topology = topology.build()?;
+    print_topology(&topology);
+    let scenario = match &args.scenario {
+        Some(path) => Some(Scenario::from_yaml(path)?),
+        None => None,
+    };
+    let runtime = Runtime::deploy(topology)?;
+    println!(
+        "*** deployed {} host(s), {} bridge(s), {} link(s)",
+        runtime.hosts().len(),
+        runtime.bridges().len(),
+        runtime.links().len()
+    );
+
+    let mut failed = false;
+    if let Some(scenario) = &scenario {
+        println!(
+            "*** running scenario '{}'",
+            scenario.name.as_deref().unwrap_or("unnamed")
+        );
+        let report = run_scenario(&runtime, scenario, || false)?;
+        for result in &report.results {
+            println!(
+                "*** {}: {} ({})",
+                if result.passed { "PASS" } else { "FAIL" },
+                result.name,
+                result.detail
+            );
+        }
+        failed = !report.passed();
+        if let Some(dir) = &args.artifacts {
+            std::fs::create_dir_all(dir)?;
+            let results: Vec<_> = report
+                .results
+                .iter()
+                .map(|result| {
+                    serde_json::json!({
+                        "name": result.name,
+                        "passed": result.passed,
+                        "detail": result.detail,
+                    })
+                })
+                .collect();
+            std::fs::write(
+                dir.join("scenario.json"),
+                serde_json::to_vec_pretty(&serde_json::json!(results))
+                    .map_err(|e| nanonet::Error::Command(e.to_string()))?,
+            )?;
+        }
+    }
+
+    if let Some(dir) = &args.artifacts {
+        runtime.collect_artifacts(dir)?;
+        println!("*** artifacts written to {}", dir.display());
+    }
+
+    if failed {
+        return Err(nanonet::Error::Command("scenario checks failed".into()));
+    }
+    Ok(())
 }
 
 fn parse_switch_type(value: &str) -> nanonet::Result<SwitchType> {

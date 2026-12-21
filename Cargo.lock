@@ -355,6 +355,7 @@ dependencies = [
  "clap",
  "nanonet",
  "rustyline",
+ "serde_json",
  "signal-hook",
  "tracing",
  "tracing-subscriber",

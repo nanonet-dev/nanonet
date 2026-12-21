@@ -21,7 +21,7 @@ mod switch;
 mod tc;
 
 pub use controller::ControllerProcess;
-pub use host::{Host, Interface, PingStats};
+pub use host::{Host, Interface, InterfaceCounters, PingStats};
 pub use link::{Link, NodeKind};
 pub use namespace::Namespace;
 pub use nat::NatGateway;
@@ -50,6 +50,36 @@ pub struct IperfResult {
     pub target: String,
     pub mbps: Option<f64>,
     pub raw: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LinkEndpointStats {
+    pub node: String,
+    pub peer: String,
+    pub iface: String,
+    pub kind: String,
+    pub counters: InterfaceCounters,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct TopologyStats {
+    pub timestamp_unix: u64,
+    pub links: Vec<LinkEndpointStats>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ExperimentMetadata {
+    pub nanonet_version: String,
+    pub kernel_release: String,
+    pub timestamp_unix: u64,
+    pub pid: u32,
+    pub topology: String,
+    pub topology_hash: String,
+    pub nat: bool,
+    pub static_arp: bool,
+    pub hosts: usize,
+    pub switches: usize,
+    pub links: usize,
 }
 
 /// The deployed topology. Dropping the runtime tears down every resource it
@@ -769,6 +799,134 @@ impl Runtime {
         Ok(affected)
     }
 
+    /// Reproducibility metadata for this deployment.
+    pub fn metadata(&self) -> ExperimentMetadata {
+        let description = format!("{:?}", self.topology);
+        let hash = fnv1a64(description.as_bytes());
+        ExperimentMetadata {
+            nanonet_version: env!("CARGO_PKG_VERSION").to_string(),
+            kernel_release: std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .map(|value| value.trim().to_string())
+                .unwrap_or_else(|_| "unknown".to_string()),
+            timestamp_unix: unix_timestamp(),
+            pid: std::process::id(),
+            topology: self.topology.name().to_string(),
+            topology_hash: format!("{hash:016x}"),
+            nat: self.topology.nat(),
+            static_arp: self.topology.static_arp(),
+            hosts: self.hosts.len(),
+            switches: self.bridges.len(),
+            links: self.links.len(),
+        }
+    }
+
+    /// Collect interface counters for every link endpoint.
+    pub fn stats(&self) -> Result<TopologyStats> {
+        let mut links = Vec::new();
+        for link in &self.links {
+            for (node, peer, iface, kind) in [
+                (&link.node_a, &link.node_b, &link.iface_a, link.kind_a),
+                (&link.node_b, &link.node_a, &link.iface_b, link.kind_b),
+            ] {
+                let counters = match kind {
+                    NodeKind::Host => {
+                        let host = self.host(node).ok_or_else(|| {
+                            Error::Config(format!("host '{node}' is not deployed"))
+                        })?;
+                        host.interface_counters(iface)?
+                    }
+                    NodeKind::Switch => read_root_counters(iface)?,
+                };
+                links.push(LinkEndpointStats {
+                    node: node.clone(),
+                    peer: peer.clone(),
+                    iface: iface.clone(),
+                    kind: match kind {
+                        NodeKind::Host => "host".to_string(),
+                        NodeKind::Switch => "switch".to_string(),
+                    },
+                    counters,
+                });
+            }
+        }
+        Ok(TopologyStats {
+            timestamp_unix: unix_timestamp(),
+            links,
+        })
+    }
+
+    /// Write a reproducible experiment artifact directory containing metadata,
+    /// topology description, interface statistics and per-host diagnostics.
+    pub fn collect_artifacts(&self, dir: &std::path::Path) -> Result<PathBuf> {
+        std::fs::create_dir_all(dir)?;
+        let metadata = self.metadata();
+        write_json(&dir.join("metadata.json"), &metadata)?;
+
+        let topology_json = serde_json::json!({
+            "name": self.topology.name(),
+            "ipbase": self.topology.ipbase().to_string(),
+            "ipbase6": self.topology.ipbase6().map(|net| net.to_string()),
+            "arp": self.topology.static_arp(),
+            "nat": self.topology.nat(),
+            "controller": format!("{:?}", self.topology.controller()),
+            "hosts": self.topology.hosts().iter().map(|host| serde_json::json!({
+                "name": host.name(),
+                "ip": host.ip().map(|ip| ip.to_string()),
+                "subnet_mask": host.subnet_mask(),
+                "ipv6": host.ipv6().map(|ip| ip.to_string()),
+                "gateway": host.gateway().map(|ip| ip.to_string()),
+            })).collect::<Vec<_>>(),
+            "switches": self.bridges.iter().map(|switch| serde_json::json!({
+                "name": switch.name(),
+                "kernel_name": switch.kernel_name(),
+                "kind": format!("{:?}", switch.kind()),
+            })).collect::<Vec<_>>(),
+            "links": self.links.iter().map(|link| serde_json::json!({
+                "node_a": link.node_a,
+                "node_b": link.node_b,
+                "iface_a": link.iface_a,
+                "iface_b": link.iface_b,
+                "a_to_b": format!("{:?}", link.params),
+                "b_to_a": format!("{:?}", link.reverse_params),
+            })).collect::<Vec<_>>(),
+        });
+        write_json(&dir.join("topology.json"), &topology_json)?;
+
+        let stats = self.stats()?;
+        write_json(&dir.join("stats.json"), &stats)?;
+
+        let mut links_text = String::new();
+        for link in &self.links {
+            links_text.push_str(&format!(
+                "{}:{} <-> {}:{}  a_to_b={:?} b_to_a={:?}\n",
+                link.node_a,
+                link.iface_a,
+                link.node_b,
+                link.iface_b,
+                link.params,
+                link.reverse_params
+            ));
+        }
+        std::fs::write(dir.join("links.txt"), links_text)?;
+
+        let hosts_dir = dir.join("hosts");
+        std::fs::create_dir_all(&hosts_dir)?;
+        for host in &self.hosts {
+            let output =
+                host.output_shell("ip addr; echo; ip route; echo; ip neigh; echo; ip -s link");
+            let text = match output {
+                Ok(output) => format!(
+                    "stdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+                Err(error) => format!("failed to collect host diagnostics: {error}"),
+            };
+            std::fs::write(hosts_dir.join(format!("{}-net.txt", host.name())), text)?;
+        }
+        Ok(dir.to_path_buf())
+    }
+
     /// Tear down all resources. Safe to call more than once.
     pub fn teardown(&mut self) {
         if self.cleaned {
@@ -826,6 +984,35 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         self.teardown();
     }
+}
+
+fn unix_timestamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 14_695_981_039_346_656_037u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    hash
+}
+
+fn write_json(path: &std::path::Path, value: &impl serde::Serialize) -> Result<()> {
+    let data = serde_json::to_vec_pretty(value).map_err(|error| {
+        Error::Config(format!("failed to serialize {}: {error}", path.display()))
+    })?;
+    std::fs::write(path, data)?;
+    Ok(())
+}
+
+fn read_root_counters(iface: &str) -> Result<InterfaceCounters> {
+    let text = std::fs::read_to_string("/proc/net/dev")?;
+    host::parse_proc_net_dev(&text, iface)
 }
 
 fn endpoint_kind(

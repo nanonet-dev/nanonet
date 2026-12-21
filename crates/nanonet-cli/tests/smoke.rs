@@ -348,3 +348,76 @@ fn no_repl_deploys_and_tears_down() {
     assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn run_scenario_collects_artifacts_and_checks() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let dir = temp_dir("run");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let artifacts = dir.join("artifacts");
+    let scenario = dir.join("scenario.yaml");
+    fs::write(
+        &scenario,
+        r#"
+name: smoke
+duration: 300ms
+steps:
+  - at: 50ms
+    action: link_down
+    a: h1
+    b: s1
+  - at: 150ms
+    action: link_up
+    a: h1
+    b: s1
+  - at: 200ms
+    action: link_params
+    a: h1
+    b: s1
+    params: delay=2ms,rev_delay=4ms
+checks:
+  - type: ping
+    source: h1
+    target: h2
+  - type: latency_max_ms
+    source: h1
+    target: h2
+    max: 200
+    samples: 3
+"#,
+    )
+    .unwrap();
+    let output = Command::new("unshare")
+        .args(["-Urmn", "env"])
+        .arg(format!("NANONET_NETNS_DIR={}", netns.display()))
+        .arg(format!("NANONET_RUN_DIR={}", run.display()))
+        .arg(bin())
+        .arg("run")
+        .arg(example_topology())
+        .arg("--scenario")
+        .arg(&scenario)
+        .arg("--artifacts")
+        .arg(&artifacts)
+        .output()
+        .expect("run nanonet run in user namespace");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("PASS: check 1"), "{stdout}");
+    assert!(stdout.contains("PASS: check 2"), "{stdout}");
+    assert!(artifacts.join("metadata.json").is_file());
+    assert!(artifacts.join("topology.json").is_file());
+    assert!(artifacts.join("stats.json").is_file());
+    assert!(artifacts.join("scenario.json").is_file());
+    assert!(artifacts.join("hosts/h1-net.txt").is_file());
+    assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(dir);
+}

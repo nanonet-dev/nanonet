@@ -248,6 +248,8 @@ nanonet validate <TOPOLOGY.yaml>       Parse and validate only
 nanonet exec <host> -- <cmd...>        Run a command in a deployed host
 nanonet list                           Show running and stale topologies
 nanonet clean [--force]                Remove resources left by a crash
+nanonet run <TOPOLOGY.yaml> [--scenario scenario.yaml] [--artifacts dir]
+                                       Deploy, run checks, collect artifacts, tear down
 ```
 
 `nanonet up` options:
@@ -280,6 +282,10 @@ nanonet clean [--force]                Remove resources left by a crash
 | `dump` | Show nodes and links |
 | `links` / `intfs` / `ports` | List links, interfaces or switch ports |
 | `dumpNodeConnections` / `dumpPorts` | Show node connections / switch ports |
+| `stats` | Show per-interface byte/packet/error/drop counters |
+| `metadata` | Show version, kernel, topology hash and topology counts |
+| `artifacts <dir>` | Write metadata, topology, stats and host diagnostics |
+| `scenario <file>` | Run a timed scenario with assertions |
 | `pingall [timeout]` | Ping every pair of hosts |
 | `pingallfull [timeout]` | Ping every ordered pair of hosts |
 | `pingpair <h1> <h2>` | Ping one pair of hosts |
@@ -442,6 +448,14 @@ are applied with a **netem** leaf (`TCA_OPTIONS` encoded directly, with no `tc`
 subprocess). GSO/TSO/GRO offloads are disabled on link interfaces so shaping is
 not bypassed by segmentation offload. Link shaping can be replaced or cleared at
 runtime (`set_link_params`, `set_link_params_directional` / REPL `link ... clear`).
+
+### Experiments and observability
+
+`nanonet run` executes timed scenarios (link down/up, link reshaping, commands,
+packet captures), evaluates ping/latency/loss/throughput assertions and writes
+a reproducible artifact directory with metadata, topology, per-interface
+counters and host diagnostics. See [`docs/experiments.md`](docs/experiments.md)
+and [`examples/scenario.yaml`](examples/scenario.yaml).
 
 ### IPv6, MAC/ARP, NAT and state
 

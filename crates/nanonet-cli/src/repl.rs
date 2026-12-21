@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
+use nanonet::experiment::{Scenario, run_scenario};
 use nanonet::runtime::{Runtime, ovs};
 use nanonet::topology::parse_link_params_directional;
 use rustyline::DefaultEditor;
@@ -328,6 +329,57 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
             run_dpctl(rest)?;
             Ok(Control::Continue)
         }
+        "stats" => {
+            let stats = runtime.stats()?;
+            for link in stats.links {
+                println!(
+                    "{:<10} {:<14} {:<10} rx_bytes={} tx_bytes={} rx_packets={} tx_packets={} rx_dropped={} tx_dropped={}",
+                    link.node,
+                    link.iface,
+                    link.peer,
+                    link.counters.rx_bytes,
+                    link.counters.tx_bytes,
+                    link.counters.rx_packets,
+                    link.counters.tx_packets,
+                    link.counters.rx_dropped,
+                    link.counters.tx_dropped
+                );
+            }
+            Ok(Control::Continue)
+        }
+        "metadata" => {
+            let metadata = runtime.metadata();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&metadata)
+                    .map_err(|e| Error::Command(e.to_string()))?
+            );
+            Ok(Control::Continue)
+        }
+        "artifacts" => {
+            if rest.is_empty() {
+                return Err(Error::Command("usage: artifacts <directory>".into()));
+            }
+            let path = runtime.collect_artifacts(Path::new(rest))?;
+            println!("*** artifacts written to {}", path.display());
+            Ok(Control::Continue)
+        }
+        "scenario" => {
+            if rest.is_empty() {
+                return Err(Error::Command("usage: scenario <file>".into()));
+            }
+            let scenario = Scenario::from_yaml(rest)?;
+            let report = run_scenario(runtime, &scenario, || false)?;
+            for result in &report.results {
+                println!(
+                    "*** {}: {} ({})",
+                    if result.passed { "PASS" } else { "FAIL" },
+                    result.name,
+                    result.detail
+                );
+            }
+            Ok(Control::Continue)
+        }
         "sh" => {
             if rest.is_empty() {
                 return Err(Error::Command("usage: sh <command...>".into()));
@@ -563,6 +615,10 @@ fn print_help() {
     println!("                            wait for a host TCP port to listen");
     println!("  ovs-vsctl <cmd...>        manage OVS bridges via OVSDB");
     println!("  dpctl show|dump-ports     show OVS datapath information");
+    println!("  stats                     show interface packet/byte counters");
+    println!("  metadata                  show deployment reproducibility metadata");
+    println!("  artifacts <dir>           write metadata, topology, stats and host diagnostics");
+    println!("  scenario <file>           run a timed experiment scenario and checks");
     println!("  sh <command...>           run a command in the root namespace");
     println!("  source <file>             execute commands from a file");
     println!("  time                      toggle command timing");

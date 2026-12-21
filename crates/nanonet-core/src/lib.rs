@@ -6,6 +6,7 @@
 //! used.
 pub mod config;
 pub mod error;
+pub mod experiment;
 pub mod runtime;
 pub mod topology;
 
