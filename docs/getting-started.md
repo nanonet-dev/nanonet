@@ -15,7 +15,7 @@ curl -fsSL https://nanonet.dev/install.sh | sh
 The installer supports Linux release binaries, verifies `SHA256SUMS`, and
 installs to `~/.local/bin` for regular users or `/usr/local/bin` as root.
 Override the destination with `NANONET_INSTALL_DIR` or pin a release with
-`NANONET_VERSION=v0.1.2`.
+`NANONET_VERSION=v0.1.3`.
 
 Or install the CLI with Cargo (it installs the `nanonet` binary):
 
