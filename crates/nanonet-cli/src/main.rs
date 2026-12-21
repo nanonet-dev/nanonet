@@ -75,6 +75,10 @@ struct UpArgs {
     #[arg(long)]
     arp: bool,
 
+    /// Add a NAT gateway node connected to the first switch.
+    #[arg(long)]
+    nat: bool,
+
     /// Run a test after deployment instead of opening the shell.
     #[arg(long, value_enum)]
     test: Option<TestKind>,
@@ -110,6 +114,10 @@ struct UpArgs {
     /// Start the interactive shell with command echo disabled.
     #[arg(long)]
     noecho: bool,
+
+    /// Open an xterm window for every host after deployment.
+    #[arg(long)]
+    xterm: bool,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -206,6 +214,9 @@ fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
     if args.arp {
         topology = topology.with_static_arp(true);
     }
+    if args.nat {
+        topology = topology.with_nat(true);
+    }
     let topology = topology.build()?;
     print_topology(&topology);
 
@@ -224,6 +235,12 @@ fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
     if args.no_repl {
         println!("*** tearing down (--no-repl)");
         return Ok(());
+    }
+
+    if args.xterm {
+        for host in runtime.hosts() {
+            let _child = host.spawn_program("xterm", &["-T", host.name(), "-e", "/bin/sh"])?;
+        }
     }
 
     repl::run(&runtime, shutdown, args.noecho)

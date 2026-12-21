@@ -2,6 +2,7 @@ use std::fs::File;
 use std::net::IpAddr;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::config::HostConfig;
 use crate::error::{Error, Result};
@@ -188,6 +189,42 @@ impl Host {
         process.args(args);
         let _ns_file = attach_namespace(&mut process, &self.namespace)?;
         Ok(process.spawn()?)
+    }
+
+    /// Run an argv-style program in this host's namespace and wait for it.
+    pub fn run_program(&self, program: &str, args: &[&str]) -> Result<ExitStatus> {
+        let mut process = Command::new(program);
+        process.args(args);
+        let _ns_file = attach_namespace(&mut process, &self.namespace)?;
+        Ok(process.status()?)
+    }
+
+    /// Poll until a TCP port on this host starts accepting connections.
+    ///
+    /// Returns `Ok(true)` when the port is listening and `Ok(false)` on
+    /// timeout or when no TCP probe helper (`bash`) is available.
+    pub fn wait_listening(&self, port: u16, timeout: Duration) -> Result<bool> {
+        let deadline = Instant::now() + timeout;
+        let own_ip = self
+            .ip()
+            .filter(IpAddr::is_ipv4)
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "127.0.0.1".to_string());
+        let loopback = "127.0.0.1".to_string();
+        loop {
+            for target in [&loopback, &own_ip] {
+                let command = format!("bash -c 'exec 3<>/dev/tcp/{target}/{port}' >/dev/null 2>&1");
+                if let Ok(output) = self.output_shell(&command)
+                    && output.status.success()
+                {
+                    return Ok(true);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Run a shell command in this host's namespace and capture its output.

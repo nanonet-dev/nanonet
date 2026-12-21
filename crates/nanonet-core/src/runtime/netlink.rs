@@ -14,18 +14,17 @@ use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVeth, RouteMessageBuilder};
 use crate::config::LinkParams;
 use crate::error::Result;
 
-use super::namespace::{Namespace, NsGuard};
+use super::namespace::Namespace;
 
 /// A synchronous facade over rtnetlink.
 ///
 /// A new current-thread runtime and netlink socket are created per session.
-/// This is inexpensive for CLI operations and, more importantly, guarantees
-/// that the socket is bound to the namespace that is active when the session
-/// starts. Callers must not keep a session alive while changing namespaces.
+/// The socket is created while the calling thread is inside the target network
+/// namespace and remains bound to that namespace even after the thread returns
+/// to the root namespace, so the guard is released immediately.
 pub struct Netlink {
     runtime: tokio::runtime::Runtime,
     handle: Handle,
-    _guard: Option<NsGuard>,
 }
 
 impl Netlink {
@@ -48,12 +47,9 @@ impl Netlink {
             tokio::spawn(connection);
             handle
         };
+        drop(guard);
 
-        Ok(Self {
-            runtime,
-            handle,
-            _guard: guard,
-        })
+        Ok(Self { runtime, handle })
     }
 
     fn block_on<F: Future>(&self, future: F) -> F::Output {
@@ -204,19 +200,25 @@ impl Netlink {
 
     /// Add a default route through `gateway`.
     pub fn add_default_route(&self, gateway: IpAddr) -> Result<()> {
+        self.add_route(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, gateway)
+    }
+
+    /// Add a route to `destination/prefix_len` through `gateway`.
+    pub fn add_route(&self, destination: IpAddr, prefix_len: u8, gateway: IpAddr) -> Result<()> {
+        let route = build_route(destination, prefix_len, gateway)?;
         let handle = self.handle();
         self.block_on(async move {
-            let route = match gateway {
-                IpAddr::V4(gateway) => RouteMessageBuilder::<Ipv4Addr>::new()
-                    .destination_prefix(Ipv4Addr::UNSPECIFIED, 0)
-                    .gateway(gateway)
-                    .build(),
-                IpAddr::V6(gateway) => RouteMessageBuilder::<Ipv6Addr>::new()
-                    .destination_prefix(Ipv6Addr::UNSPECIFIED, 0)
-                    .gateway(gateway)
-                    .build(),
-            };
             handle.route().add(route).execute().await?;
+            Ok(())
+        })
+    }
+
+    /// Delete a route to `destination/prefix_len` through `gateway`.
+    pub fn delete_route(&self, destination: IpAddr, prefix_len: u8, gateway: IpAddr) -> Result<()> {
+        let route = build_route(destination, prefix_len, gateway)?;
+        let handle = self.handle();
+        self.block_on(async move {
+            handle.route().del(route).execute().await?;
             Ok(())
         })
     }
@@ -293,6 +295,32 @@ impl Netlink {
         })
     }
 
+    pub fn delete_neighbour(&self, index: u32, destination: IpAddr) -> Result<()> {
+        let handle = self.handle();
+        self.block_on(async move {
+            let mut message = rtnetlink::packet_route::neighbour::NeighbourMessage::default();
+            message.header.family = match destination {
+                IpAddr::V4(_) => rtnetlink::packet_route::AddressFamily::Inet,
+                IpAddr::V6(_) => rtnetlink::packet_route::AddressFamily::Inet6,
+            };
+            message.header.ifindex = index;
+            message.attributes.push(
+                rtnetlink::packet_route::neighbour::NeighbourAttribute::Destination(
+                    match destination {
+                        IpAddr::V4(ip) => {
+                            rtnetlink::packet_route::neighbour::NeighbourAddress::Inet(ip)
+                        }
+                        IpAddr::V6(ip) => {
+                            rtnetlink::packet_route::neighbour::NeighbourAddress::Inet6(ip)
+                        }
+                    },
+                ),
+            );
+            handle.neighbours().del(message).execute().await?;
+            Ok(())
+        })
+    }
+
     fn send_tc_request(
         &self,
         request: NetlinkMessage<RouteNetlinkMessage>,
@@ -312,5 +340,29 @@ impl Netlink {
             }
             Ok(())
         })
+    }
+}
+
+fn build_route(
+    destination: IpAddr,
+    prefix_len: u8,
+    gateway: IpAddr,
+) -> Result<rtnetlink::packet_route::route::RouteMessage> {
+    match (destination, gateway) {
+        (IpAddr::V4(destination), IpAddr::V4(gateway)) => {
+            Ok(RouteMessageBuilder::<Ipv4Addr>::new()
+                .destination_prefix(destination, prefix_len)
+                .gateway(gateway)
+                .build())
+        }
+        (IpAddr::V6(destination), IpAddr::V6(gateway)) => {
+            Ok(RouteMessageBuilder::<Ipv6Addr>::new()
+                .destination_prefix(destination, prefix_len)
+                .gateway(gateway)
+                .build())
+        }
+        _ => Err(crate::error::Error::Config(
+            "route destination and gateway must use the same address family".into(),
+        )),
     }
 }

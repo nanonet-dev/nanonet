@@ -24,7 +24,11 @@ pub(crate) fn options(params: &LinkParams) -> Vec<u8> {
 
     // The legacy fields are left at zero; 64-bit attributes carry the actual
     // delay/jitter so values are not limited by scheduler ticks.
-    put_u32(&mut payload, 4, DEFAULT_LIMIT);
+    put_u32(
+        &mut payload,
+        4,
+        params.max_queue_size.unwrap_or(DEFAULT_LIMIT),
+    );
     put_u32(&mut payload, 8, params.loss.map(probability).unwrap_or(0));
 
     if let Some(delay) = params.delay {
@@ -99,6 +103,12 @@ mod tests {
         let payload = options(&LinkParams::default());
         assert_eq!(payload.len(), NETEM_SIZEOF_QOPT);
         assert_eq!(u32::from_ne_bytes(payload[4..8].try_into().unwrap()), 1000);
+        let params = LinkParams {
+            max_queue_size: Some(77),
+            ..LinkParams::default()
+        };
+        let payload = options(&params);
+        assert_eq!(u32::from_ne_bytes(payload[4..8].try_into().unwrap()), 77);
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub struct Topology {
     mac_policy: MacPolicy,
     static_arp: bool,
     controller: ControllerSpec,
+    nat: bool,
+    nat_ip: Option<IpAddr>,
     errors: Vec<String>,
 }
 
@@ -52,6 +54,8 @@ impl Topology {
             mac_policy: MacPolicy::Hashed,
             static_arp: false,
             controller: ControllerSpec::Standalone,
+            nat: false,
+            nat_ip: None,
             errors: Vec::new(),
         }
     }
@@ -96,8 +100,23 @@ impl Topology {
         self
     }
 
+    /// Add a NAT gateway node (`nat0`) connected to the first switch and set
+    /// it as the default gateway for hosts without an explicit gateway.
+    pub fn with_nat(mut self, enabled: bool) -> Self {
+        self.nat = enabled;
+        self
+    }
+
     pub fn controller(&self) -> &ControllerSpec {
         &self.controller
+    }
+
+    pub fn nat(&self) -> bool {
+        self.nat
+    }
+
+    pub fn nat_ip(&self) -> Option<IpAddr> {
+        self.nat_ip
     }
 
     /// Override the subnet mask of every host. Useful for the CLI's
@@ -301,6 +320,9 @@ impl Topology {
                 Err(e) => topo.record_error(e),
             }
         }
+        if let Some(nat) = file.nat {
+            topo = topo.with_nat(nat);
+        }
 
         for node in file.nodes {
             let kind = node.node_type.unwrap_or_else(|| {
@@ -410,6 +432,7 @@ impl Topology {
                 link.loss,
                 link.corrupt,
                 link.reorder,
+                link.max_queue_size,
             ) {
                 Ok(params) => params,
                 Err(e) => {
@@ -489,9 +512,10 @@ impl Topology {
             })?;
         }
 
-        self.validate_interface_names()?;
         self.assign_missing_ips()?;
         self.assign_missing_ipv6()?;
+        self.assign_nat()?;
+        self.validate_interface_names()?;
 
         let mut seen = HashSet::new();
         for host in &self.hosts {
@@ -635,6 +659,67 @@ impl Topology {
         Ok(())
     }
 
+    fn assign_nat(&mut self) -> Result<()> {
+        if !self.nat || self.nat_ip.is_some() {
+            return Ok(());
+        }
+        let Some(switch) = self.switches.first() else {
+            return Err(Error::Topology(
+                "--nat requires at least one switch to attach the NAT gateway".into(),
+            ));
+        };
+        if self.node_names.contains("nat0") {
+            return Err(Error::Topology(
+                "topology already contains a node named 'nat0'".into(),
+            ));
+        }
+        let switch_name = switch.name().to_string();
+        let used: HashSet<IpAddr> = self.hosts.iter().filter_map(HostConfig::ip).collect();
+        let base = u32::from(self.ipbase.network());
+        let prefix = self.ipbase.prefix_len();
+        let host_bits = 32u32.saturating_sub(prefix as u32);
+        let max_offset = if prefix >= 31 {
+            1u64 << host_bits
+        } else {
+            (1u64 << host_bits) - 1
+        };
+        let mut offset = if prefix >= 31 { 0u64 } else { 1u64 };
+        let mut chosen = None;
+        while offset < max_offset {
+            let candidate = Ipv4Addr::from(base.wrapping_add(offset as u32));
+            offset += 1;
+            if used.contains(&IpAddr::V4(candidate)) {
+                continue;
+            }
+            chosen = Some(candidate);
+            break;
+        }
+        let nat_ip = chosen.ok_or_else(|| {
+            Error::Topology(format!(
+                "ipbase {} does not contain a free address for the NAT gateway",
+                self.ipbase
+            ))
+        })?;
+        let mask = self
+            .hosts
+            .first()
+            .map(HostConfig::subnet_mask)
+            .unwrap_or(self.ipbase.prefix_len())
+            .clamp(1, 32);
+        self.node_names.insert("nat0".to_string());
+        for host in &mut self.hosts {
+            if host.gateway().is_none() {
+                host.set_gateway(IpAddr::V4(nat_ip));
+            }
+        }
+        let nat_host = HostConfig::new("nat0", Some(IpAddr::V4(nat_ip)), mask);
+        self.hosts.push(nat_host);
+        self.links
+            .push(LinkConfig::new("nat0", &switch_name, LinkParams::default()));
+        self.nat_ip = Some(IpAddr::V4(nat_ip));
+        Ok(())
+    }
+
     fn claim_node_name(&mut self, name: &str) -> bool {
         if !valid_node_name(name) {
             self.record_error(format!(
@@ -687,6 +772,11 @@ pub(crate) fn validate_link_params(params: &LinkParams) -> std::result::Result<(
     if params.reorder.is_some() && params.delay.is_none() {
         return Err("reorder requires delay".into());
     }
+    if let Some(limit) = params.max_queue_size
+        && limit == 0
+    {
+        return Err("max_queue_size must be greater than zero".into());
+    }
     Ok(())
 }
 
@@ -697,6 +787,7 @@ struct FileTopology {
     ipbase6: Option<String>,
     arp: Option<bool>,
     controller: Option<String>,
+    nat: Option<bool>,
     nodes: Vec<FileNode>,
     #[serde(default)]
     links: Vec<FileLink>,
@@ -729,11 +820,13 @@ struct FileLink {
     loss: Option<f64>,
     corrupt: Option<f64>,
     reorder: Option<f64>,
+    max_queue_size: Option<u32>,
 }
 
 struct LinkParamsFile;
 
 impl LinkParamsFile {
+    #[allow(clippy::too_many_arguments)]
     fn into_params(
         bandwidth: Option<f64>,
         delay: Option<String>,
@@ -741,6 +834,7 @@ impl LinkParamsFile {
         loss: Option<f64>,
         corrupt: Option<f64>,
         reorder: Option<f64>,
+        max_queue_size: Option<u32>,
     ) -> Result<LinkParams> {
         let bandwidth_kbps = match bandwidth {
             Some(bw) if !bw.is_finite() || bw <= 0.0 => {
@@ -765,6 +859,11 @@ impl LinkParamsFile {
         if jitter.is_some() && delay.is_none() {
             return Err(Error::Topology("jitter requires delay".into()));
         }
+        if max_queue_size == Some(0) {
+            return Err(Error::Topology(
+                "max_queue_size must be greater than zero".into(),
+            ));
+        }
         Ok(LinkParams {
             bandwidth_kbps,
             delay,
@@ -772,6 +871,7 @@ impl LinkParamsFile {
             loss,
             corrupt,
             reorder,
+            max_queue_size,
         })
     }
 }
@@ -838,9 +938,20 @@ pub fn parse_link_params(spec: &str) -> Result<LinkParams> {
             "loss" => params.loss = Some(parse_percent(value, "loss")?),
             "corrupt" => params.corrupt = Some(parse_percent(value, "corrupt")?),
             "reorder" => params.reorder = Some(parse_percent(value, "reorder")?),
+            "max_queue_size" | "max_queue" | "limit" => {
+                let limit: u32 = value
+                    .parse()
+                    .map_err(|_| Error::Topology(format!("invalid max_queue_size '{value}'")))?;
+                if limit == 0 {
+                    return Err(Error::Topology(
+                        "max_queue_size must be greater than zero".into(),
+                    ));
+                }
+                params.max_queue_size = Some(limit);
+            }
             other => {
                 return Err(Error::Topology(format!(
-                    "unknown link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder)"
+                    "unknown link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder, max_queue_size)"
                 )));
             }
         }
@@ -1136,17 +1247,57 @@ links:
 
     #[test]
     fn parse_link_params_accepts_mininet_style_spec() {
-        let params =
-            parse_link_params("tc,bw=10,delay=5ms,jitter=1ms,loss=1,corrupt=0.1,reorder=2")
-                .unwrap();
+        let params = parse_link_params(
+            "tc,bw=10,delay=5ms,jitter=1ms,loss=1,corrupt=0.1,reorder=2,max_queue_size=50",
+        )
+        .unwrap();
         assert_eq!(params.bandwidth_kbps, Some(10_000));
         assert_eq!(params.delay, Some(Duration::from_millis(5)));
         assert_eq!(params.jitter, Some(Duration::from_millis(1)));
         assert_eq!(params.loss, Some(1.0));
         assert_eq!(params.corrupt, Some(0.1));
         assert_eq!(params.reorder, Some(2.0));
+        assert_eq!(params.max_queue_size, Some(50));
         assert!(parse_link_params("reorder=1").is_err());
         assert!(parse_link_params("bw=0").is_err());
+        assert!(parse_link_params("max_queue_size=0").is_err());
+    }
+
+    #[test]
+    fn nat_adds_gateway_host_and_default_routes() {
+        let topo = Topology::new()
+            .with_ipbase("10.44.0.0/24")
+            .add_host("h1", "10.44.0.1", 24)
+            .add_host("h2", "10.44.0.2", 24)
+            .add_switch("s1", SwitchType::LinuxBridge)
+            .connect("h1", "s1")
+            .connect("h2", "s1")
+            .with_nat(true)
+            .build()
+            .unwrap();
+        assert!(topo.nat());
+        let nat_ip = topo.nat_ip().unwrap();
+        assert_eq!(nat_ip, "10.44.0.3".parse::<IpAddr>().unwrap());
+        assert_eq!(topo.hosts().len(), 3);
+        assert_eq!(topo.hosts()[2].name(), "nat0");
+        assert_eq!(topo.hosts()[0].gateway(), Some(nat_ip));
+        assert_eq!(topo.hosts()[1].gateway(), Some(nat_ip));
+        // build() must be idempotent because Runtime::deploy calls it again.
+        let topo = topo.build().unwrap();
+        assert_eq!(topo.hosts().len(), 3);
+    }
+
+    #[test]
+    fn nat_requires_a_switch() {
+        let err = Topology::new()
+            .add_host("h1", "10.44.0.1", 24)
+            .add_host("h2", "10.44.0.2", 24)
+            .connect("h1", "h2")
+            .with_nat(true)
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("at least one switch"), "{err}");
     }
 
     #[test]

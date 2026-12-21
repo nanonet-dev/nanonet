@@ -11,6 +11,7 @@ pub mod exec;
 mod host;
 mod link;
 mod namespace;
+mod nat;
 mod netlink;
 pub mod ovs;
 pub mod state;
@@ -21,6 +22,7 @@ pub use controller::ControllerProcess;
 pub use host::{Host, Interface};
 pub use link::{Link, NodeKind};
 pub use namespace::Namespace;
+pub use nat::NatGateway;
 pub use netlink::Netlink;
 pub use state::State;
 pub use switch::{Switch, SwitchKind};
@@ -53,6 +55,7 @@ pub struct Runtime {
     hosts: Vec<Host>,
     bridges: Vec<Switch>,
     controllers: Vec<ControllerProcess>,
+    nat: Option<NatGateway>,
     links: Vec<Link>,
     state_path: Option<std::path::PathBuf>,
     cleaned: bool,
@@ -78,6 +81,7 @@ impl Runtime {
             hosts: Vec::new(),
             bridges: Vec::new(),
             controllers: Vec::new(),
+            nat: None,
             links: Vec::new(),
             state_path: None,
             cleaned: false,
@@ -206,6 +210,15 @@ impl Runtime {
             host.configure()?;
         }
         self.configure_static_arp()?;
+        if self.topology.nat() {
+            let nat_host = self
+                .host("nat0")
+                .ok_or_else(|| Error::Config("NAT gateway host 'nat0' is missing".into()))?;
+            let ipbase = self.topology.ipbase();
+            let gateway =
+                NatGateway::setup(nat_host, IpAddr::V4(ipbase.network()), ipbase.prefix_len())?;
+            self.nat = Some(gateway);
+        }
 
         let mut state = State::new(
             self.topology.name(),
@@ -219,6 +232,10 @@ impl Runtime {
             .filter(|b| b.is_ovs())
             .map(|b| b.name().to_string())
             .collect();
+        if let Some(nat) = &self.nat {
+            state.nat_root_iface = Some(nat.root_iface().to_string());
+            state.previous_ip_forward = nat.previous_ip_forward().map(str::to_string);
+        }
         match state::save(&state) {
             Ok(path) => self.state_path = Some(path),
             Err(e) => tracing::warn!("could not write runtime state: {e}"),
@@ -349,6 +366,10 @@ impl Runtime {
         &self.links
     }
 
+    pub fn nat_gateway(&self) -> Option<&NatGateway> {
+        self.nat.as_ref()
+    }
+
     pub fn host(&self, name: &str) -> Option<&Host> {
         self.hosts.iter().find(|h| h.name() == name)
     }
@@ -444,14 +465,38 @@ impl Runtime {
             std::process::id(),
             target
         ));
+        let has_iperf = target_host
+            .output_shell("command -v iperf >/dev/null 2>&1")?
+            .status
+            .success();
+        let has_iperf3 = !has_iperf
+            && target_host
+                .output_shell("command -v iperf3 >/dev/null 2>&1")?
+                .status
+                .success();
+        if !has_iperf && !has_iperf3 {
+            return Err(Error::Command(
+                "iperf or iperf3 is required for throughput tests".into(),
+            ));
+        }
         let mode = if udp { "-u " } else { "" };
-        let server_command = format!("iperf -s {mode}-p {port}");
+        let server_command = if has_iperf {
+            format!("iperf -s {mode}-p {port}")
+        } else {
+            format!("iperf3 -s -p {port}")
+        };
         let mut server = target_host.spawn_shell_to_file(&server_command, &output_path)?;
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let client_command = if udp {
-            format!("iperf -u -c {ip} -p {port} -t {seconds}")
+        let client_command = if has_iperf {
+            if udp {
+                format!("iperf -u -c {ip} -p {port} -t {seconds}")
+            } else {
+                format!("iperf -c {ip} -p {port} -t {seconds}")
+            }
+        } else if udp {
+            format!("iperf3 -u -c {ip} -p {port} -t {seconds}")
         } else {
-            format!("iperf -c {ip} -p {port} -t {seconds}")
+            format!("iperf3 -c {ip} -p {port} -t {seconds}")
         };
         let output = source_host.output_shell(&client_command);
         let _ = server.kill();
@@ -593,6 +638,9 @@ impl Runtime {
             }
         }
 
+        if let Some(mut gateway) = self.nat.take() {
+            gateway.cleanup();
+        }
         for host in &self.hosts {
             if let Err(e) = host.delete() {
                 tracing::warn!("failed to delete host '{}': {e}", host.name());

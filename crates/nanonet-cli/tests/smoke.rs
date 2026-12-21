@@ -273,6 +273,53 @@ NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/d
 }
 
 #[test]
+fn nat_topology_deploys_and_forwards_to_root_namespace() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let dir = temp_dir("nat");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let mut child = Command::new("unshare")
+        .args(["-Urmn", "env"])
+        .arg(format!("NANONET_NETNS_DIR={}", netns.display()))
+        .arg(format!("NANONET_RUN_DIR={}", run.display()))
+        .arg(bin())
+        .arg("up")
+        .arg("--topo")
+        .arg("single,2")
+        .arg("--ipbase")
+        .arg("10.41.0.0/24")
+        .arg("--prefixlen")
+        .arg("24")
+        .arg("--nat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn nat smoke test");
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(stdin, "h1 ping -c 1 169.254.0.1").unwrap();
+        writeln!(stdin, "exit").unwrap();
+    }
+    let output = child.wait_with_output().expect("wait for nat smoke test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("nat0"), "{stdout}");
+    assert!(stdout.contains("0% packet loss"), "{stdout}");
+    assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn no_repl_deploys_and_tears_down() {
     if !unshare_available() {
         eprintln!("skipping: unprivileged user/network namespaces are unavailable");

@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
@@ -267,6 +267,54 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
             }
             Ok(Control::Continue)
         }
+        "xterm" | "gterm" => {
+            open_terminals(runtime, rest, command == "gterm")?;
+            Ok(Control::Continue)
+        }
+        "tcpdump" => {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if parts.is_empty() {
+                return Err(Error::Command(
+                    "usage: tcpdump <host> [tcpdump args...]".into(),
+                ));
+            }
+            let host = runtime
+                .host(parts[0])
+                .ok_or_else(|| Error::Command(format!("unknown host '{}'", parts[0])))?;
+            let args: Vec<&str> = parts[1..].to_vec();
+            let status = host.run_program("tcpdump", &args)?;
+            if !status.success() {
+                println!("*** exit status: {status}");
+            }
+            Ok(Control::Continue)
+        }
+        "waitListening" => {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if parts.len() < 2 || parts.len() > 3 {
+                return Err(Error::Command(
+                    "usage: waitListening <host> <port> [timeout-seconds]".into(),
+                ));
+            }
+            let port: u16 = parts[1]
+                .parse()
+                .map_err(|_| Error::Command("port must be an integer".into()))?;
+            let timeout: u64 = if parts.len() == 3 {
+                parts[2]
+                    .parse()
+                    .map_err(|_| Error::Command("timeout must be an integer".into()))?
+            } else {
+                5
+            };
+            let host = runtime
+                .host(parts[0])
+                .ok_or_else(|| Error::Command(format!("unknown host '{}'", parts[0])))?;
+            if host.wait_listening(port, Duration::from_secs(timeout))? {
+                println!("*** {} is listening on port {port}", parts[0]);
+            } else {
+                println!("*** {} did not listen on port {port} in time", parts[0]);
+            }
+            Ok(Control::Continue)
+        }
         "ovs-vsctl" => {
             run_ovs_vsctl(rest)?;
             Ok(Control::Continue)
@@ -501,6 +549,11 @@ fn print_help() {
     println!("  link <n1> <n2> bw=10,delay=5ms,loss=1");
     println!("                            replace link traffic shaping");
     println!("  link <n1> <n2> clear      remove link traffic shaping");
+    println!("  xterm [host...]           open terminal windows inside hosts");
+    println!("  gterm [host...]           open graphical terminal windows inside hosts");
+    println!("  tcpdump <host> [args...]  run tcpdump inside a host namespace");
+    println!("  waitListening <host> <port> [timeout]");
+    println!("                            wait for a host TCP port to listen");
     println!("  ovs-vsctl <cmd...>        manage OVS bridges via OVSDB");
     println!("  dpctl show|dump-ports     show OVS datapath information");
     println!("  sh <command...>           run a command in the root namespace");
@@ -601,6 +654,28 @@ fn print_ports(runtime: &Runtime) {
         }
         println!("{:<10} {}", switch.name(), ports.join(" "));
     }
+}
+
+fn open_terminals(runtime: &Runtime, rest: &str, graphical: bool) -> Result<()> {
+    let requested: Vec<&str> = rest.split_whitespace().collect();
+    let names: Vec<&str> = if requested.is_empty() {
+        runtime.hosts().iter().map(|host| host.name()).collect()
+    } else {
+        requested
+    };
+    for name in names {
+        let host = runtime
+            .host(name)
+            .ok_or_else(|| Error::Command(format!("unknown host '{name}'")))?;
+        let mut args = Vec::new();
+        if graphical {
+            args.extend(["-fa", "Monospace", "-fs", "10"]);
+        }
+        args.extend(["-T", name, "-e", "/bin/sh"]);
+        let child = host.spawn_program("xterm", &args)?;
+        println!("*** started xterm for {name} (pid {})", child.id());
+    }
+    Ok(())
 }
 
 fn print_node_connections(runtime: &Runtime) {

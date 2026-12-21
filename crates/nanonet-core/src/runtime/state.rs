@@ -28,6 +28,10 @@ pub struct State {
     pub bridges: Vec<String>,
     #[serde(default)]
     pub ovs_bridges: Vec<String>,
+    #[serde(default)]
+    pub nat_root_iface: Option<String>,
+    #[serde(default)]
+    pub previous_ip_forward: Option<String>,
     pub links: Vec<String>,
 }
 
@@ -43,6 +47,8 @@ impl State {
             hosts,
             bridges,
             ovs_bridges: Vec::new(),
+            nat_root_iface: None,
+            previous_ip_forward: None,
             links,
         }
     }
@@ -146,6 +152,18 @@ pub fn cleanup(state: &State) -> Vec<String> {
         if let Err(e) = Namespace::at(&state.netns_dir, host).delete() {
             errors.push(format!("namespace '{host}': {e}"));
         }
+    }
+
+    if let Some(iface) = &state.nat_root_iface
+        && let Ok(netlink) = Netlink::root()
+        && let Err(e) = netlink.delete_link_by_name(iface)
+    {
+        errors.push(format!("NAT interface '{iface}': {e}"));
+    }
+    if let Some(previous) = &state.previous_ip_forward
+        && let Err(e) = std::fs::write("/proc/sys/net/ipv4/ip_forward", previous)
+    {
+        errors.push(format!("restoring ip_forward: {e}"));
     }
 
     if !state.bridges.is_empty() {
