@@ -208,6 +208,71 @@ fn iperf_test_runs_when_iperf_is_available() {
 }
 
 #[test]
+fn openvswitch_deploys_with_private_ovsdb_when_available() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let ovsdb_server = Path::new("/usr/sbin/ovsdb-server");
+    let ovs_vswitchd = Path::new("/usr/sbin/ovs-vswitchd");
+    let schema = Path::new("/usr/share/openvswitch/vswitch.ovsschema");
+    if !ovsdb_server.exists()
+        || !ovs_vswitchd.exists()
+        || !schema.exists()
+        || Command::new("ovsdb-tool")
+            .arg("--help")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| !status.success())
+            .unwrap_or(true)
+    {
+        eprintln!("skipping: Open vSwitch tools are not installed");
+        return;
+    }
+    let dir = temp_dir("ovs");
+    let ovs = dir.join("ovs");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let script = format!(
+        r#"
+set -e
+cleanup() {{ kill $(cat "{ovs}/ovsdb.pid" 2>/dev/null) $(cat "{ovs}/vswitchd.pid" 2>/dev/null) 2>/dev/null || true; }}
+trap cleanup EXIT
+mkdir -p "{ovs}"
+ovsdb-tool create "{ovs}/conf.db" "{schema}"
+"{ovsdb}" --remote=punix:"{ovs}/db.sock" --pidfile="{ovs}/ovsdb.pid" --unixctl="{ovs}/ovsdb.ctl" --no-chdir "{ovs}/conf.db" >"{ovs}/ovsdb.log" 2>&1 &
+sleep 0.4
+"{vswitchd}" unix:"{ovs}/db.sock" --pidfile="{ovs}/vswitchd.pid" --unixctl="{ovs}/vswitchd.ctl" --no-chdir --detach >"{ovs}/vswitchd.log" 2>&1
+sleep 0.5
+NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,2 --switch ovs --test pingall
+NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,1 --switch ovs --controller remote,ip=127.0.0.1,port=6653 --no-repl
+"#,
+        ovs = ovs.display(),
+        schema = schema.display(),
+        ovsdb = ovsdb_server.display(),
+        vswitchd = ovs_vswitchd.display(),
+        netns = netns.display(),
+        run = run.display(),
+        bin = bin(),
+    );
+    let output = Command::new("unshare")
+        .args(["-Urmn", "bash", "-c", &script])
+        .output()
+        .expect("run OVS smoke test in user namespace");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("1/1 passed"), "{stdout}");
+    assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn no_repl_deploys_and_tears_down() {
     if !unshare_available() {
         eprintln!("skipping: unprivileged user/network namespaces are unavailable");

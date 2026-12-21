@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
-use nanonet::runtime::Runtime;
+use nanonet::runtime::{Runtime, ovs};
 use nanonet::topology::parse_link_params;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
@@ -267,6 +267,14 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
             }
             Ok(Control::Continue)
         }
+        "ovs-vsctl" => {
+            run_ovs_vsctl(rest)?;
+            Ok(Control::Continue)
+        }
+        "dpctl" => {
+            run_dpctl(rest)?;
+            Ok(Control::Continue)
+        }
         "sh" => {
             if rest.is_empty() {
                 return Err(Error::Command("usage: sh <command...>".into()));
@@ -493,6 +501,8 @@ fn print_help() {
     println!("  link <n1> <n2> bw=10,delay=5ms,loss=1");
     println!("                            replace link traffic shaping");
     println!("  link <n1> <n2> clear      remove link traffic shaping");
+    println!("  ovs-vsctl <cmd...>        manage OVS bridges via OVSDB");
+    println!("  dpctl show|dump-ports     show OVS datapath information");
     println!("  sh <command...>           run a command in the root namespace");
     println!("  source <file>             execute commands from a file");
     println!("  time                      toggle command timing");
@@ -600,4 +610,140 @@ fn print_node_connections(runtime: &Runtime) {
             link.node_a, link.iface_a, link.node_b, link.iface_b
         );
     }
+}
+
+fn run_ovs_vsctl(rest: &str) -> Result<()> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    if args.is_empty() {
+        return Err(Error::Command(
+            "usage: ovs-vsctl show|list-br|list-ports <br>|add-br <br>|del-br <br>|add-port <br> <port>|del-port <br> <port>|set-controller <br> <target>|del-controller <br>|set-fail-mode <br> <mode>".into(),
+        ));
+    }
+    match args[0] {
+        "show" => print_ovs_show(None),
+        "list-br" => {
+            for bridge in ovs::list_bridges()? {
+                println!("{bridge}");
+            }
+            Ok(())
+        }
+        "list-ports" => {
+            if args.len() != 2 {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl list-ports <bridge>".into(),
+                ));
+            }
+            for port in ovs::list_ports(args[1])? {
+                println!("{port}");
+            }
+            Ok(())
+        }
+        "add-br" => {
+            if args.len() != 2 {
+                return Err(Error::Command("usage: ovs-vsctl add-br <bridge>".into()));
+            }
+            ovs::create_bridge(args[1], None)
+        }
+        "del-br" => {
+            if args.len() != 2 {
+                return Err(Error::Command("usage: ovs-vsctl del-br <bridge>".into()));
+            }
+            ovs::delete_bridge(args[1])
+        }
+        "add-port" => {
+            if args.len() != 3 {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl add-port <bridge> <port>".into(),
+                ));
+            }
+            ovs::add_port(args[1], args[2])
+        }
+        "del-port" => {
+            if args.len() != 3 {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl del-port <bridge> <port>".into(),
+                ));
+            }
+            ovs::remove_port(args[1], args[2])
+        }
+        "set-controller" => {
+            if args.len() != 3 {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl set-controller <bridge> <target>".into(),
+                ));
+            }
+            ovs::set_controller(args[1], Some(args[2]))
+        }
+        "del-controller" => {
+            if args.len() != 2 {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl del-controller <bridge>".into(),
+                ));
+            }
+            ovs::set_controller(args[1], None)
+        }
+        "set-fail-mode" => {
+            if args.len() != 3 {
+                return Err(Error::Command(
+                    "usage: ovs-vsctl set-fail-mode <bridge> <standalone|secure>".into(),
+                ));
+            }
+            ovs::set_fail_mode(args[1], args[2])
+        }
+        other => Err(Error::Command(format!(
+            "unsupported ovs-vsctl command '{other}'"
+        ))),
+    }
+}
+
+fn run_dpctl(rest: &str) -> Result<()> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    let Some(command) = args.first() else {
+        return Err(Error::Command(
+            "usage: dpctl show [bridge] | dump-ports [bridge] | dump-flows [bridge]".into(),
+        ));
+    };
+    let bridge = args.get(1).copied();
+    match *command {
+        "show" | "dump-ports" => print_ovs_show(bridge),
+        "dump-flows" => Err(Error::Command(
+            "dpctl dump-flows is not implemented yet; use an OpenFlow controller or ovs-ofctl"
+                .into(),
+        )),
+        other => Err(Error::Command(format!(
+            "unsupported dpctl command '{other}'"
+        ))),
+    }
+}
+
+fn print_ovs_show(filter: Option<&str>) -> Result<()> {
+    let bridges = ovs::show()?;
+    let mut found = false;
+    for bridge in bridges {
+        if let Some(filter) = filter
+            && bridge.name != filter
+        {
+            continue;
+        }
+        found = true;
+        println!("Bridge \"{}\"", bridge.name);
+        if let Some(fail_mode) = &bridge.fail_mode {
+            println!("    fail_mode: {fail_mode}");
+        }
+        if let Some(controller) = &bridge.controller {
+            println!("    Controller \"{controller}\"");
+        }
+        if bridge.stp {
+            println!("    stp_enable: true");
+        }
+        for port in &bridge.ports {
+            println!("    Port \"{port}\"");
+        }
+    }
+    if let Some(filter) = filter
+        && !found
+    {
+        return Err(Error::Command(format!("OVS bridge '{filter}' not found")));
+    }
+    Ok(())
 }

@@ -7,7 +7,9 @@ use std::time::Duration;
 use ipnet::{Ipv4Net, Ipv6Net};
 use serde::Deserialize;
 
-use crate::config::{HostConfig, LinkConfig, LinkParams, MacPolicy, SwitchConfig, SwitchType};
+use crate::config::{
+    ControllerSpec, HostConfig, LinkConfig, LinkParams, MacPolicy, SwitchConfig, SwitchType,
+};
 use crate::error::{Error, Result};
 
 pub mod templates;
@@ -27,6 +29,7 @@ pub struct Topology {
     ipbase6: Option<Ipv6Net>,
     mac_policy: MacPolicy,
     static_arp: bool,
+    controller: ControllerSpec,
     errors: Vec<String>,
 }
 
@@ -48,6 +51,7 @@ impl Topology {
             ipbase6: None,
             mac_policy: MacPolicy::Hashed,
             static_arp: false,
+            controller: ControllerSpec::Standalone,
             errors: Vec::new(),
         }
     }
@@ -85,6 +89,15 @@ impl Topology {
     pub fn with_static_arp(mut self, enabled: bool) -> Self {
         self.static_arp = enabled;
         self
+    }
+
+    pub fn with_controller(mut self, controller: ControllerSpec) -> Self {
+        self.controller = controller;
+        self
+    }
+
+    pub fn controller(&self) -> &ControllerSpec {
+        &self.controller
     }
 
     /// Override the subnet mask of every host. Useful for the CLI's
@@ -281,6 +294,12 @@ impl Topology {
         }
         if let Some(arp) = file.arp {
             topo = topo.with_static_arp(arp);
+        }
+        if let Some(controller) = file.controller {
+            match ControllerSpec::parse(&controller) {
+                Ok(spec) => topo = topo.with_controller(spec),
+                Err(e) => topo.record_error(e),
+            }
         }
 
         for node in file.nodes {
@@ -677,6 +696,7 @@ struct FileTopology {
     ipbase: Option<String>,
     ipbase6: Option<String>,
     arp: Option<bool>,
+    controller: Option<String>,
     nodes: Vec<FileNode>,
     #[serde(default)]
     links: Vec<FileLink>,

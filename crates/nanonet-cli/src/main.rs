@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use nanonet::config::{MacPolicy, SwitchType};
+use nanonet::config::{ControllerSpec, MacPolicy, SwitchType};
 use nanonet::runtime::{Namespace, Runtime, state};
 use nanonet::topology::{Topology, parse_link_params};
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -62,6 +62,10 @@ struct UpArgs {
     /// Switch backend: linuxbridge (default) or openvswitch.
     #[arg(long = "switch")]
     switch_backend: Option<String>,
+
+    /// Controller specification: none, default/standalone, remote,ip=...,port=... or cmd=...
+    #[arg(long)]
+    controller: Option<String>,
 
     /// Use deterministic sequential MAC addresses (Mininet --mac style).
     #[arg(long)]
@@ -191,6 +195,10 @@ fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
     }
     if let Some(link_spec) = args.link {
         topology.override_link_params(parse_link_params(&link_spec)?);
+    }
+    if let Some(controller) = args.controller {
+        let spec = ControllerSpec::parse(&controller).map_err(nanonet::Error::Config)?;
+        topology = topology.with_controller(spec);
     }
     if args.mac {
         topology = topology.with_mac_policy(MacPolicy::Sequential);
@@ -418,7 +426,7 @@ fn print_topology(topology: &Topology) {
     for switch in topology.switches() {
         let kind = match switch.switch_type() {
             SwitchType::LinuxBridge => "linux_bridge",
-            SwitchType::OpenvSwitch { .. } => "openvswitch (unsupported)",
+            SwitchType::OpenvSwitch { .. } => "openvswitch",
         };
         println!("    switch {} ({kind})", switch.name());
     }

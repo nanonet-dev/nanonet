@@ -1,6 +1,110 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
+/// Controller configuration for an SDN topology.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ControllerSpec {
+    /// Standalone learning switch behaviour with no external controller.
+    #[default]
+    Standalone,
+    /// Explicitly disable controller configuration.
+    None,
+    /// Connect switches to a remote OpenFlow controller target.
+    Remote { target: String },
+    /// Spawn an external controller command and connect switches to it.
+    Process { command: String, target: String },
+}
+
+impl ControllerSpec {
+    pub fn parse(spec: &str) -> std::result::Result<Self, String> {
+        let spec = spec.trim();
+        if spec.is_empty()
+            || matches!(
+                spec.to_ascii_lowercase().as_str(),
+                "default" | "standalone" | "ovsc" | "ovs" | "learning"
+            )
+        {
+            return Ok(Self::Standalone);
+        }
+        if matches!(spec.to_ascii_lowercase().as_str(), "none" | "null") {
+            return Ok(Self::None);
+        }
+        let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+        let mut target: Option<String> = None;
+        let mut ip: Option<String> = None;
+        let mut port: Option<String> = None;
+        let mut command: Option<String> = None;
+        if let Some(first) = parts.first()
+            && !first.contains('=')
+            && matches!(
+                first.to_ascii_lowercase().as_str(),
+                "remote" | "cmd" | "process" | "controller"
+            )
+        {
+            // Skip the class name.
+        } else if let Some(first) = parts.first()
+            && !first.contains('=')
+            && (first.contains(':') || first.starts_with("tcp"))
+        {
+            target = Some((*first).to_string());
+        }
+        for part in parts {
+            let Some((key, value)) = part.split_once('=') else {
+                continue;
+            };
+            let key = key.trim().to_ascii_lowercase();
+            let value = value.trim().to_string();
+            match key.as_str() {
+                "target" => target = Some(value),
+                "ip" | "address" | "host" => ip = Some(value),
+                "port" => port = Some(value),
+                "cmd" | "command" => command = Some(value),
+                other => {
+                    return Err(format!(
+                        "unknown controller option '{other}' (use ip, port, target or command)"
+                    ));
+                }
+            }
+        }
+        let tcp_target = |ip: Option<String>, port: Option<String>| -> String {
+            format!(
+                "tcp:{}:{}",
+                ip.unwrap_or_else(|| "127.0.0.1".to_string()),
+                port.unwrap_or_else(|| "6653".to_string())
+            )
+        };
+        if let Some(command) = command {
+            let target = target.unwrap_or_else(|| tcp_target(ip, port));
+            return Ok(Self::Process { command, target });
+        }
+        if let Some(target) = target {
+            return Ok(Self::Remote { target });
+        }
+        if ip.is_some() || port.is_some() {
+            return Ok(Self::Remote {
+                target: tcp_target(ip, port),
+            });
+        }
+        Err(format!(
+            "invalid controller specification '{spec}' (use none, default, remote,ip=...,port=... or cmd=...)"
+        ))
+    }
+
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Self::Remote { target } | Self::Process { target, .. } => Some(target),
+            Self::Standalone | Self::None => None,
+        }
+    }
+
+    pub fn command(&self) -> Option<&str> {
+        match self {
+            Self::Process { command, .. } => Some(command),
+            _ => None,
+        }
+    }
+}
+
 /// MAC address allocation policy for deployed interfaces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MacPolicy {
@@ -175,5 +279,40 @@ impl LinkConfig {
 
     pub fn set_params(&mut self, params: LinkParams) {
         self.params = params;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_controller_specs() {
+        assert_eq!(ControllerSpec::parse("none").unwrap(), ControllerSpec::None);
+        assert_eq!(
+            ControllerSpec::parse("default").unwrap(),
+            ControllerSpec::Standalone
+        );
+        assert_eq!(
+            ControllerSpec::parse("remote,ip=127.0.0.1,port=6653").unwrap(),
+            ControllerSpec::Remote {
+                target: "tcp:127.0.0.1:6653".into()
+            }
+        );
+        assert_eq!(
+            ControllerSpec::parse("remote,target=tcp:10.0.0.5:6633").unwrap(),
+            ControllerSpec::Remote {
+                target: "tcp:10.0.0.5:6633".into()
+            }
+        );
+        assert_eq!(
+            ControllerSpec::parse("cmd=/tmp/controller,ip=127.0.0.1,port=6653").unwrap(),
+            ControllerSpec::Process {
+                command: "/tmp/controller".into(),
+                target: "tcp:127.0.0.1:6653".into()
+            }
+        );
+        assert!(ControllerSpec::parse("nonsense").is_err());
+        assert!(ControllerSpec::parse("remote,wat=1").is_err());
     }
 }

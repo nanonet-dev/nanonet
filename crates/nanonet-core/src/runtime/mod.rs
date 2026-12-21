@@ -6,21 +6,24 @@ use crate::config::{HostConfig, LinkConfig, LinkParams, SwitchConfig, SwitchType
 use crate::error::{Error, Result};
 use crate::topology::Topology;
 
+mod controller;
 pub mod exec;
 mod host;
 mod link;
 mod namespace;
 mod netlink;
+pub mod ovs;
 pub mod state;
 mod switch;
 mod tc;
 
+pub use controller::ControllerProcess;
 pub use host::{Host, Interface};
 pub use link::{Link, NodeKind};
 pub use namespace::Namespace;
 pub use netlink::Netlink;
 pub use state::State;
-pub use switch::LinuxBridge;
+pub use switch::{Switch, SwitchKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct PingSummary {
@@ -48,7 +51,8 @@ pub struct IperfResult {
 pub struct Runtime {
     topology: Topology,
     hosts: Vec<Host>,
-    bridges: Vec<LinuxBridge>,
+    bridges: Vec<Switch>,
+    controllers: Vec<ControllerProcess>,
     links: Vec<Link>,
     state_path: Option<std::path::PathBuf>,
     cleaned: bool,
@@ -73,6 +77,7 @@ impl Runtime {
             topology,
             hosts: Vec::new(),
             bridges: Vec::new(),
+            controllers: Vec::new(),
             links: Vec::new(),
             state_path: None,
             cleaned: false,
@@ -92,7 +97,7 @@ impl Runtime {
 
         // Record intended names before touching the kernel. If the process is
         // killed mid-deployment, `nanonet clean` can still find the resources.
-        let provisional = State::new(
+        let mut provisional = State::new(
             self.topology.name(),
             host_configs.iter().map(|h| h.name().to_string()).collect(),
             switch_configs
@@ -101,9 +106,18 @@ impl Runtime {
                 .collect(),
             Vec::new(),
         );
+        provisional.ovs_bridges = switch_configs
+            .iter()
+            .filter(|s| matches!(s.switch_type(), SwitchType::OpenvSwitch { .. }))
+            .map(|s| s.name().to_string())
+            .collect();
         match state::save(&provisional) {
             Ok(path) => self.state_path = Some(path),
             Err(e) => tracing::warn!("could not write runtime state: {e}"),
+        }
+
+        if let Some(controller) = ControllerProcess::spawn(self.topology.controller())? {
+            self.controllers.push(controller);
         }
 
         for config in &host_configs {
@@ -112,20 +126,15 @@ impl Runtime {
             self.hosts.push(host);
         }
 
+        let default_controller = self.topology.controller().target().map(str::to_string);
         for config in &switch_configs {
-            match config.switch_type() {
-                SwitchType::LinuxBridge => {
-                    let mut bridge = LinuxBridge::new(config.name());
-                    bridge.create()?;
-                    self.bridges.push(bridge);
-                }
-                SwitchType::OpenvSwitch { .. } => {
-                    return Err(Error::Unsupported(format!(
-                        "switch '{}' uses Open vSwitch; OVS support is not implemented yet",
-                        config.name()
-                    )));
-                }
-            }
+            let mut switch = Switch::new(
+                config.name(),
+                config.switch_type(),
+                default_controller.as_deref(),
+            );
+            switch.create()?;
+            self.bridges.push(switch);
         }
 
         let host_names: HashSet<String> =
@@ -198,12 +207,18 @@ impl Runtime {
         }
         self.configure_static_arp()?;
 
-        let state = State::new(
+        let mut state = State::new(
             self.topology.name(),
             self.hosts.iter().map(|h| h.name().to_string()).collect(),
             self.bridges.iter().map(|b| b.name().to_string()).collect(),
             self.links.iter().map(Link::describe).collect(),
         );
+        state.ovs_bridges = self
+            .bridges
+            .iter()
+            .filter(|b| b.is_ovs())
+            .map(|b| b.name().to_string())
+            .collect();
         match state::save(&state) {
             Ok(path) => self.state_path = Some(path),
             Err(e) => tracing::warn!("could not write runtime state: {e}"),
@@ -257,21 +272,14 @@ impl Runtime {
                 host_netlink.replace_netem(index, params)?;
             }
             NodeKind::Switch => {
-                let bridge = self
+                let switch = self
                     .bridges
                     .iter()
-                    .find(|b| b.name() == endpoint.node)
+                    .find(|s| s.name() == endpoint.node)
                     .ok_or_else(|| {
                         Error::Config(format!("switch '{}' is not deployed", endpoint.node))
                     })?;
-                let bridge_index = bridge.ifindex().ok_or_else(|| {
-                    Error::Config(format!("switch '{}' has no ifindex", endpoint.node))
-                })?;
-
-                root.set_master(endpoint.index, bridge_index)?;
-                root.set_mac(endpoint.index, mac)?;
-                root.set_up(endpoint.index, true)?;
-                root.replace_netem(endpoint.index, params)?;
+                switch.attach_port(endpoint.index, endpoint.iface, mac, params, root)?;
             }
         }
 
@@ -329,8 +337,12 @@ impl Runtime {
         &self.hosts
     }
 
-    pub fn bridges(&self) -> &[LinuxBridge] {
+    pub fn bridges(&self) -> &[Switch] {
         &self.bridges
+    }
+
+    pub fn controllers(&self) -> &[ControllerProcess] {
+        &self.controllers
     }
 
     pub fn links(&self) -> &[Link] {
@@ -341,8 +353,16 @@ impl Runtime {
         self.hosts.iter().find(|h| h.name() == name)
     }
 
-    pub fn switch(&self, name: &str) -> Option<&LinuxBridge> {
+    pub fn switch(&self, name: &str) -> Option<&Switch> {
         self.bridges.iter().find(|b| b.name() == name)
+    }
+
+    /// Set (or clear) the controller target for an Open vSwitch bridge.
+    pub fn set_switch_controller(&self, switch: &str, target: Option<&str>) -> Result<()> {
+        let switch = self
+            .switch(switch)
+            .ok_or_else(|| Error::Config(format!("unknown switch '{switch}'")))?;
+        switch.set_controller(target)
     }
 
     pub fn ping_pair(&self, source: &str, target: &str, timeout_secs: u32) -> Result<bool> {
@@ -583,6 +603,10 @@ impl Runtime {
                 tracing::warn!("failed to delete bridge '{}': {e}", bridge.name());
             }
         }
+        for controller in &mut self.controllers {
+            controller.kill();
+        }
+        self.controllers.clear();
         if let Some(path) = self.state_path.take()
             && let Err(e) = state::remove(&path)
         {

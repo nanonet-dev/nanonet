@@ -26,6 +26,8 @@ pub struct State {
     pub netns_dir: String,
     pub hosts: Vec<String>,
     pub bridges: Vec<String>,
+    #[serde(default)]
+    pub ovs_bridges: Vec<String>,
     pub links: Vec<String>,
 }
 
@@ -40,6 +42,7 @@ impl State {
             netns_dir: super::namespace::netns_dir().display().to_string(),
             hosts,
             bridges,
+            ovs_bridges: Vec::new(),
             links,
         }
     }
@@ -146,15 +149,28 @@ pub fn cleanup(state: &State) -> Vec<String> {
     }
 
     if !state.bridges.is_empty() {
-        match Netlink::root() {
-            Ok(netlink) => {
-                for bridge in &state.bridges {
-                    if let Err(e) = netlink.delete_link_by_name(bridge) {
-                        errors.push(format!("bridge '{bridge}': {e}"));
+        let mut netlink: Option<Netlink> = None;
+        for bridge in &state.bridges {
+            if state.ovs_bridges.contains(bridge) {
+                if let Err(e) = super::ovs::delete_bridge(bridge) {
+                    errors.push(format!("OVS bridge '{bridge}': {e}"));
+                }
+                continue;
+            }
+            if netlink.is_none() {
+                match Netlink::root() {
+                    Ok(handle) => netlink = Some(handle),
+                    Err(e) => {
+                        errors.push(format!("opening netlink socket: {e}"));
+                        break;
                     }
                 }
             }
-            Err(e) => errors.push(format!("opening netlink socket: {e}")),
+            if let Some(handle) = &netlink
+                && let Err(e) = handle.delete_link_by_name(bridge)
+            {
+                errors.push(format!("bridge '{bridge}': {e}"));
+            }
         }
     }
 
