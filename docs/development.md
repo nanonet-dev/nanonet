@@ -83,7 +83,44 @@ See [Benchmarks & isolation](benchmarks.md).
 
 ## Publishing a release
 
-Publish the library before the CLI:
+Releases are automated by `.github/workflows/release.yml` when a `vX.Y.Z` tag is
+pushed. The workflow verifies that both crate versions, the CLI's `nanonet`
+dependency version and `Cargo.lock` all match the tag, runs fmt/clippy/tests,
+builds a Linux release tarball, publishes `nanonet` then `nanonet-cli` to
+crates.io, retries CLI publish while the crates.io index updates, and creates a
+GitHub Release with the tarball and `SHA256SUMS`.
+
+### Prepare a release
+
+1. Bump the version in `crates/nanonet-core/Cargo.toml`, the version and
+   `nanonet` dependency version in `crates/nanonet-cli/Cargo.toml`, and refresh
+   `Cargo.lock` (for example with `cargo check --workspace`).
+2. Commit and push the version bump to `main` and wait for CI to pass.
+3. Tag the release and push the tag:
+
+```bash
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+### crates.io authentication
+
+The workflow supports two authentication methods automatically:
+
+- **GitHub secret (works for first publishes):** create a crates.io API token at
+  <https://crates.io/settings/tokens> and add it to the repository as the secret
+  `CARGO_REGISTRY_TOKEN` (Settings → Secrets and variables → Actions).
+- **Trusted publishing (no long-lived token):** once each crate exists on
+  crates.io, configure a Trusted Publisher for it in the crate's crates.io
+  settings with GitHub repository `nanonet-project/nanonet`, workflow
+  `release.yml`, environment left empty. Remove the `CARGO_REGISTRY_TOKEN`
+  secret; the workflow then uses `rust-lang/crates-io-auth-action` via GitHub
+  OIDC (`id-token: write`). A brand-new crate still needs one token-based
+  publish before trusted publishing can be configured.
+
+### Manual publish
+
+If you need to publish manually outside CI, publish the library before the CLI:
 
 ```bash
 cargo publish -p nanonet

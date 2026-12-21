@@ -1,0 +1,112 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches package versions
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, sys, tomllib
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not tag.startswith("v"):
+              sys.exit(f"release tag must look like vX.Y.Z, got {tag!r}")
+          expected = tag[1:]
+
+          core = tomllib.loads(pathlib.Path("crates/nanonet-core/Cargo.toml").read_text())
+          cli = tomllib.loads(pathlib.Path("crates/nanonet-cli/Cargo.toml").read_text())
+          core_version = core["package"]["version"]
+          cli_version = cli["package"]["version"]
+          dep_version = cli["dependencies"]["nanonet"]["version"]
+          lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
+          locked = {
+              pkg["name"]: pkg["version"]
+              for pkg in lock.get("package", [])
+              if pkg.get("name") in {"nanonet", "nanonet-cli"}
+          }
+
+          errors = []
+          if core_version != expected:
+              errors.append(f"nanonet version {core_version} != tag {expected}")
+          if cli_version != expected:
+              errors.append(f"nanonet-cli version {cli_version} != tag {expected}")
+          if dep_version != expected:
+              errors.append(f"nanonet-cli dependency nanonet = {dep_version} != tag {expected}")
+          for name in ("nanonet", "nanonet-cli"):
+              if locked.get(name) != expected:
+                  errors.append(f"Cargo.lock has {name} {locked.get(name)} != tag {expected}")
+
+          if errors:
+              sys.exit("\n".join(errors))
+          print(f"release version {expected} matches both crates and Cargo.lock")
+          PY
+
+      - name: Format, lint and test
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build release binary
+        run: |
+          cargo build --release --locked --bin nanonet
+          mkdir -p dist/stage
+          cp target/release/nanonet dist/stage/
+          cp README.md LICENSE dist/stage/
+          archive="nanonet-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
+          tar -czf "dist/${archive}" -C dist/stage .
+          sha256sum "dist/${archive}" > dist/SHA256SUMS
+
+      - name: Authenticate with crates.io (trusted publishing)
+        id: auth
+        if: ${{ env.CARGO_REGISTRY_TOKEN == '' }}
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish nanonet
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ env.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
+        run: cargo publish -p nanonet --locked
+
+      - name: Publish nanonet-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ env.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
+        run: |
+          attempt=1
+          while true; do
+            if cargo publish -p nanonet-cli --locked; then
+              break
+            fi
+            if [ "$attempt" -ge 12 ]; then
+              echo "failed to publish nanonet-cli after ${attempt} attempts" >&2
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 15
+          done
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/nanonet-*.tar.gz dist/SHA256SUMS \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
