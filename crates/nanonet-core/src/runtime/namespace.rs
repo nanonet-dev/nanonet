@@ -1,12 +1,14 @@
 use std::fs::{self, File, OpenOptions};
 use std::os::fd::AsFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
 use nix::sched::{CloneFlags, setns, unshare};
+use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{WaitStatus, waitpid};
-use nix::unistd::{ForkResult, fork};
+use nix::unistd::{ForkResult, Pid, fork};
 
 use crate::error::{Error, Result};
 
@@ -129,6 +131,7 @@ impl Namespace {
         if !self.exists() {
             return Ok(());
         }
+        self.kill_processes();
         match umount2(&self.path, MntFlags::MNT_DETACH) {
             Ok(()) | Err(Errno::EINVAL) => {}
             Err(e) => {
@@ -162,6 +165,53 @@ impl Namespace {
     /// Open the namespace file, for example to pass as `IFLA_NET_NS_FD`.
     pub fn open(&self) -> Result<File> {
         Ok(File::open(&self.path)?)
+    }
+
+    /// Kill every process whose network namespace is this namespace.
+    ///
+    /// Network namespaces remain alive as long as a process is attached to
+    /// them, so simply unmounting the namespace file would leave workload
+    /// processes (shells, ping, servers) running in an orphaned namespace.
+    /// Processes are identified by comparing the device/inode of
+    /// `/proc/<pid>/ns/net` with the namespace file itself.
+    pub fn kill_processes(&self) -> usize {
+        let Ok(target) = fs::metadata(&self.path) else {
+            return 0;
+        };
+        let (dev, ino) = (target.dev(), target.ino());
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return 0;
+        };
+        let me = std::process::id();
+        let mut killed = 0;
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(pid) = name.parse::<u32>() else {
+                continue;
+            };
+            if pid == me {
+                continue;
+            }
+            let Ok(proc_ns) = fs::metadata(format!("/proc/{pid}/ns/net")) else {
+                continue;
+            };
+            if proc_ns.dev() != dev || proc_ns.ino() != ino {
+                continue;
+            }
+            match kill(Pid::from_raw(pid as i32), Signal::SIGKILL) {
+                Ok(()) => killed += 1,
+                Err(Errno::ESRCH) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        "failed to kill process {pid} in namespace '{}': {error}",
+                        self.name
+                    );
+                }
+            }
+        }
+        killed
     }
 }
 

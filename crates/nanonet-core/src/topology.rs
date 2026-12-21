@@ -271,8 +271,16 @@ impl Topology {
                     )));
                 }
             }
+            validate_link_params(link.params()).map_err(|message| {
+                Error::Topology(format!(
+                    "link {} <-> {}: {message}",
+                    link.node_a(),
+                    link.node_b()
+                ))
+            })?;
         }
 
+        self.validate_interface_names()?;
         self.assign_missing_ips()?;
 
         let mut seen = HashSet::new();
@@ -290,18 +298,54 @@ impl Topology {
         Ok(self)
     }
 
+    /// Validate that generated veth interface names fit the kernel limit.
+    ///
+    /// Ports follow the deployment convention: host interfaces start at 0 and
+    /// switch interfaces start at 1. Catching this during `build()` gives a
+    /// clean configuration error instead of a partial deployment that has to be
+    /// torn down.
+    fn validate_interface_names(&self) -> Result<()> {
+        let mut ports: std::collections::HashMap<&str, u16> = std::collections::HashMap::new();
+        for host in &self.hosts {
+            ports.insert(host.name(), 0);
+        }
+        for switch in &self.switches {
+            ports.insert(switch.name(), 1);
+        }
+        for link in &self.links {
+            for node in [link.node_a(), link.node_b()] {
+                let port = ports
+                    .get_mut(node)
+                    .ok_or_else(|| Error::Topology(format!("unknown node '{node}'")))?;
+                let iface = format!("{node}-eth{port}");
+                if iface.len() > 15 {
+                    return Err(Error::Topology(format!(
+                        "interface name '{iface}' for node '{node}' is longer than the 15-character limit"
+                    )));
+                }
+                *port = port
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Topology(format!("too many interfaces on '{node}'")))?;
+            }
+        }
+        Ok(())
+    }
+
     fn assign_missing_ips(&mut self) -> Result<()> {
         let mut used: HashSet<IpAddr> = self.hosts.iter().filter_map(HostConfig::ip).collect();
         let base = u32::from(self.ipbase.network());
         let prefix = self.ipbase.prefix_len();
         let host_bits = 32u32.saturating_sub(prefix as u32);
-        let max_offset = if host_bits >= 31 {
-            u32::MAX as u64
+        // /31 and /32 have no traditional network/broadcast reservation; every
+        // address in the prefix is usable. Smaller prefixes skip the network
+        // and broadcast addresses.
+        let max_offset = if prefix >= 31 {
+            1u64 << host_bits
         } else {
             (1u64 << host_bits) - 1
         };
 
-        let mut offset = 1u64;
+        let mut offset = if prefix >= 31 { 0u64 } else { 1u64 };
         for host in &mut self.hosts {
             if host.ip().is_some() {
                 continue;
@@ -355,6 +399,32 @@ fn valid_node_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+pub(crate) fn validate_link_params(params: &LinkParams) -> std::result::Result<(), String> {
+    if let Some(bandwidth) = params.bandwidth_kbps
+        && bandwidth == 0
+    {
+        return Err("bandwidth must be greater than zero".into());
+    }
+    for (name, value) in [
+        ("loss", params.loss),
+        ("corrupt", params.corrupt),
+        ("reorder", params.reorder),
+    ] {
+        if let Some(value) = value
+            && (!value.is_finite() || !(0.0..=100.0).contains(&value))
+        {
+            return Err(format!("{name} must be between 0 and 100 percent"));
+        }
+    }
+    if params.jitter.is_some() && params.delay.is_none() {
+        return Err("jitter requires delay".into());
+    }
+    if params.reorder.is_some() && params.delay.is_none() {
+        return Err("reorder requires delay".into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -583,5 +653,86 @@ links:
         assert_eq!(parse_duration("1s").unwrap(), Duration::from_secs(1));
         assert_eq!(parse_duration("250us").unwrap(), Duration::from_micros(250));
         assert_eq!(parse_duration("2").unwrap(), Duration::from_millis(2));
+    }
+
+    #[test]
+    fn long_host_interface_names_are_rejected_at_build_time() {
+        let err = Topology::new()
+            .add_host("a-really-long-host-name", "10.0.0.1", 24)
+            .add_switch("s1", SwitchType::LinuxBridge)
+            .connect("a-really-long-host-name", "s1")
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("15-character"), "{err}");
+    }
+
+    #[test]
+    fn reorder_requires_delay() {
+        let err = Topology::new()
+            .add_host("h1", "10.0.0.1", 24)
+            .add_host("h2", "10.0.0.2", 24)
+            .connect_with_params(
+                "h1",
+                "h2",
+                LinkParams {
+                    reorder: Some(1.0),
+                    ..LinkParams::default()
+                },
+            )
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("reorder requires delay"), "{err}");
+    }
+
+    #[test]
+    fn invalid_link_params_from_builder_are_rejected() {
+        let err = Topology::new()
+            .add_host("h1", "10.0.0.1", 24)
+            .add_host("h2", "10.0.0.2", 24)
+            .connect_with_params(
+                "h1",
+                "h2",
+                LinkParams {
+                    loss: Some(150.0),
+                    ..LinkParams::default()
+                },
+            )
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("loss must be between 0 and 100"), "{err}");
+    }
+
+    #[test]
+    fn point_to_point_ipbase_allocates_both_addresses() {
+        let topo = Topology::new()
+            .with_ipbase("192.0.2.0/31")
+            .add_host_auto("h1", 31)
+            .add_host_auto("h2", 31)
+            .build()
+            .unwrap();
+        let ips: Vec<_> = topo.hosts().iter().filter_map(HostConfig::ip).collect();
+        assert_eq!(
+            ips,
+            vec![
+                "192.0.2.0".parse::<IpAddr>().unwrap(),
+                "192.0.2.1".parse::<IpAddr>().unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn point_to_point_ipbase_rejects_extra_hosts() {
+        let err = Topology::new()
+            .with_ipbase("192.0.2.0/31")
+            .add_host_auto("h1", 31)
+            .add_host_auto("h2", 31)
+            .add_host_auto("h3", 31)
+            .build()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not contain enough addresses"), "{err}");
     }
 }

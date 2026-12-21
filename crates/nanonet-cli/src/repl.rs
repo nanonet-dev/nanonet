@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
@@ -10,7 +11,7 @@ use rustyline::error::ReadlineError;
 
 const HISTORY_FILE: &str = ".nanonet_history";
 
-pub fn run(runtime: &Runtime) -> Result<()> {
+pub fn run(runtime: &Runtime, shutdown: &AtomicBool) -> Result<()> {
     let mut editor = DefaultEditor::new()
         .map_err(|e| Error::Command(format!("cannot initialize line editor: {e}")))?;
 
@@ -21,6 +22,10 @@ pub fn run(runtime: &Runtime) -> Result<()> {
 
     println!("*** Nanonet interactive shell. Type 'help' for commands.");
     let result = loop {
+        if shutdown.load(Ordering::Relaxed) {
+            println!("*** signal received, tearing down");
+            break Ok(());
+        }
         match editor.readline("nanonet> ") {
             Ok(line) => {
                 let line = line.trim();
@@ -35,9 +40,17 @@ pub fn run(runtime: &Runtime) -> Result<()> {
                 }
             }
             Err(ReadlineError::Interrupted) => {
+                if shutdown.load(Ordering::Relaxed) {
+                    println!("*** signal received, tearing down");
+                    break Ok(());
+                }
                 println!("^C");
             }
             Err(ReadlineError::Eof) => break Ok(()),
+            Err(_) if shutdown.load(Ordering::Relaxed) => {
+                println!("*** signal received, tearing down");
+                break Ok(());
+            }
             Err(e) => break Err(Error::Command(format!("readline failed: {e}"))),
         }
     };
@@ -120,7 +133,7 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() < 3 {
                 return Err(Error::Command(
-                    "usage: link <node1> <node2> <up|down|key=value,...>".into(),
+                    "usage: link <node1> <node2> <up|down|clear|key=value,...>".into(),
                 ));
             }
             let argument = parts[2..].join("");
@@ -130,6 +143,12 @@ fn execute(runtime: &Runtime, line: &str, depth: usize) -> Result<Control> {
                 println!(
                     "*** link {} <-> {} {} ({} link(s))",
                     parts[0], parts[1], argument, count
+                );
+            } else if matches!(argument.as_str(), "clear" | "reset" | "none") {
+                let count = runtime.set_link_params(parts[0], parts[1], &LinkParams::default())?;
+                println!(
+                    "*** link {} <-> {} cleared ({} link(s))",
+                    parts[0], parts[1], count
                 );
             } else {
                 let params = parse_link_params(&argument)?;
@@ -273,6 +292,7 @@ fn print_help() {
     println!("  link <n1> <n2> up|down    enable or disable a link");
     println!("  link <n1> <n2> bw=10,delay=5ms,loss=1");
     println!("                            replace link traffic shaping");
+    println!("  link <n1> <n2> clear      remove link traffic shaping");
     println!("  sh <command...>           run a command in the root namespace");
     println!("  source <file>             execute commands from a file");
     println!("  help                      show this help");

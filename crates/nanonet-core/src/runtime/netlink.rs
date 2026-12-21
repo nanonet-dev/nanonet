@@ -202,10 +202,11 @@ impl Netlink {
         Ok(())
     }
 
-    /// Install (or replace) a root netem qdisc on an interface.
+    /// Install (or replace) a root netem qdisc on an interface. An empty
+    /// parameter set removes any existing root netem qdisc.
     pub fn replace_netem(&self, index: u32, params: &LinkParams) -> Result<()> {
         if params.is_empty() {
-            return Ok(());
+            return self.delete_netem(index);
         }
 
         let mut message = TcMessage::with_index(index as i32);
@@ -225,13 +226,54 @@ impl Netlink {
         let mut request = NetlinkMessage::from(RouteNetlinkMessage::NewQueueDiscipline(message));
         request.header.flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE;
 
+        self.send_tc_request(request, "configure netem")
+    }
+
+    /// Remove the root qdisc from an interface. Removing a qdisc that is not
+    /// present is treated as success so repeated resets are idempotent.
+    pub fn delete_netem(&self, index: u32) -> Result<()> {
+        let mut message = TcMessage::with_index(index as i32);
+        message.header.handle = TcHandle { major: 0, minor: 0 };
+        message.header.parent = TcHandle::ROOT;
+
+        let mut request = NetlinkMessage::from(RouteNetlinkMessage::DelQueueDiscipline(message));
+        request.header.flags = NLM_F_REQUEST | NLM_F_ACK;
+
         let mut handle = self.handle();
         self.block_on(async move {
             let mut response = handle.request(request)?;
             while let Some(message) = response.next().await {
-                if let NetlinkPayload::Error(error) = message.payload {
+                if let NetlinkPayload::Error(error) = message.payload
+                    && let Some(code) = error.code
+                {
+                    let code = code.get();
+                    // ENOENT/EINVAL mean there is no qdisc to remove.
+                    if code == -libc::ENOENT || code == -libc::EINVAL {
+                        return Ok(());
+                    }
                     return Err(crate::error::Error::Command(format!(
-                        "failed to configure netem: {error}"
+                        "failed to remove netem: {error}"
+                    )));
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn send_tc_request(
+        &self,
+        request: NetlinkMessage<RouteNetlinkMessage>,
+        action: &str,
+    ) -> Result<()> {
+        let mut handle = self.handle();
+        self.block_on(async move {
+            let mut response = handle.request(request)?;
+            while let Some(message) = response.next().await {
+                if let NetlinkPayload::Error(error) = message.payload
+                    && error.code.is_some()
+                {
+                    return Err(crate::error::Error::Command(format!(
+                        "failed to {action}: {error}"
                     )));
                 }
             }

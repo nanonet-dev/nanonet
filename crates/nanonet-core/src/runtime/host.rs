@@ -76,16 +76,19 @@ impl Host {
     }
 
     /// Bring up loopback and assign the host address to its first interface.
+    ///
+    /// A host with no links has no data interface; its configured address is
+    /// intentionally left unassigned rather than placed on loopback, which
+    /// would make it look reachable from inside the host itself.
     pub fn configure(&self) -> Result<()> {
         let netlink = Netlink::in_namespace(Some(&self.namespace))?;
         let lo = netlink.require_link_index("lo")?;
         netlink.set_up(lo, true)?;
 
-        if let Some(ip) = self.ip {
-            let target = match self.first_interface() {
-                Some(interface) => netlink.require_link_index(&interface.name)?,
-                None => lo,
-            };
+        if let Some(ip) = self.ip
+            && let Some(interface) = self.first_interface()
+        {
+            let target = netlink.require_link_index(&interface.name)?;
             netlink.add_address(target, ip, self.subnet_mask)?;
         }
         Ok(())

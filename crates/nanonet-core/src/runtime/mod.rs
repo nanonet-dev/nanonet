@@ -358,16 +358,15 @@ impl Runtime {
     }
 
     /// Replace the traffic-control parameters on every link between two
-    /// nodes. The operation is applied to both link endpoints.
+    /// nodes. The operation is applied to both link endpoints. Passing empty
+    /// parameters removes existing shaping from the link.
     pub fn set_link_params(
         &self,
         node_a: &str,
         node_b: &str,
         params: &LinkParams,
     ) -> Result<usize> {
-        if params.is_empty() {
-            return Err(Error::Config("no link parameters provided".into()));
-        }
+        crate::topology::validate_link_params(params).map_err(Error::Config)?;
 
         let root = Netlink::root()?;
         let mut affected = 0;

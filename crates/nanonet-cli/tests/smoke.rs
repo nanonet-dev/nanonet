@@ -1,0 +1,154 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_nanonet")
+}
+
+fn example_topology() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topology.yaml")
+}
+
+fn unshare_available() -> bool {
+    Command::new("unshare")
+        .args(["-Urn", "true"])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is after unix epoch")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "nanonet-test-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    fs::create_dir_all(&netns).unwrap();
+    fs::create_dir_all(&run).unwrap();
+    dir
+}
+
+#[test]
+fn validate_works_without_root_or_kernel_changes() {
+    let output = Command::new(bin())
+        .arg("validate")
+        .arg(example_topology())
+        .output()
+        .expect("run nanonet validate");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("topology 'example'"), "{stdout}");
+    assert!(stdout.contains("topology is valid"), "{stdout}");
+}
+
+#[test]
+fn validate_rejects_reorder_without_delay() {
+    let dir = temp_dir("invalid");
+    let yaml = dir.join("bad.yaml");
+    fs::write(
+        &yaml,
+        r#"
+name: bad
+nodes:
+  - name: h1
+    ip: 10.9.0.1
+  - name: h2
+    ip: 10.9.0.2
+links:
+  - node_a: h1
+    node_b: h2
+    reorder: 1
+"#,
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("validate")
+        .arg(&yaml)
+        .output()
+        .expect("run nanonet validate");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("reorder requires delay"), "{stderr}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn deploy_pingall_and_cleanup_in_user_namespace() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let dir = temp_dir("deploy");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let output = Command::new("unshare")
+        .args(["-Urmn", "env"])
+        .arg(format!("NANONET_NETNS_DIR={}", netns.display()))
+        .arg(format!("NANONET_RUN_DIR={}", run.display()))
+        .arg(bin())
+        .arg("up")
+        .arg(example_topology())
+        .arg("--test")
+        .arg("pingall")
+        .output()
+        .expect("run unshare nanonet up");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("3/3 passed"), "{stdout}");
+    assert_eq!(
+        fs::read_dir(&netns).unwrap().count(),
+        0,
+        "netns directory should be clean after teardown"
+    );
+    assert_eq!(
+        fs::read_dir(&run).unwrap().count(),
+        0,
+        "run directory should be clean after teardown"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn no_repl_deploys_and_tears_down() {
+    if !unshare_available() {
+        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        return;
+    }
+    let dir = temp_dir("norepl");
+    let netns = dir.join("netns");
+    let run = dir.join("run");
+    let output = Command::new("unshare")
+        .args(["-Urmn", "env"])
+        .arg(format!("NANONET_NETNS_DIR={}", netns.display()))
+        .arg(format!("NANONET_RUN_DIR={}", run.display()))
+        .arg(bin())
+        .arg("up")
+        .arg(example_topology())
+        .arg("--no-repl")
+        .output()
+        .expect("run unshare nanonet up --no-repl");
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(dir);
+}

@@ -19,6 +19,10 @@ pub struct State {
     pub version: u32,
     pub name: String,
     pub pid: u32,
+    /// Kernel start time of the owning process in clock ticks, used to avoid
+    /// treating a recycled PID as the original deployment.
+    #[serde(default)]
+    pub start_time: Option<u64>,
     pub netns_dir: String,
     pub hosts: Vec<String>,
     pub bridges: Vec<String>,
@@ -27,10 +31,12 @@ pub struct State {
 
 impl State {
     pub fn new(name: &str, hosts: Vec<String>, bridges: Vec<String>, links: Vec<String>) -> Self {
+        let pid = std::process::id();
         Self {
             version: STATE_VERSION,
             name: name.to_string(),
-            pid: std::process::id(),
+            pid,
+            start_time: process_start_time(pid),
             netns_dir: super::namespace::netns_dir().display().to_string(),
             hosts,
             bridges,
@@ -102,6 +108,32 @@ pub fn pid_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
+/// Read the process start time (field 22 of `/proc/<pid>/stat`) in clock
+/// ticks since boot.
+pub fn process_start_time(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The comm field may contain spaces or parentheses; parsing starts after
+    // the final ')'.
+    let after_comm = stat.rsplit_once(')')?.1.trim_start();
+    // Field 3 (state) is index 0 after comm, so field 22 is index 19.
+    after_comm.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Check whether the process that wrote a state file is still alive.
+///
+/// If the state file records a start time, it must match the current process
+/// to guard against PID reuse.
+pub fn process_alive(state: &State) -> bool {
+    if !pid_alive(state.pid) {
+        return false;
+    }
+    match (state.start_time, process_start_time(state.pid)) {
+        (Some(expected), Some(actual)) => expected == actual,
+        (Some(_), None) => false,
+        (None, _) => true,
+    }
+}
+
 /// Remove the resources described by a state file. Errors are collected so one
 /// missing namespace does not prevent the rest from being cleaned up.
 pub fn cleanup(state: &State) -> Vec<String> {
@@ -157,5 +189,19 @@ mod tests {
     #[test]
     fn sanitizes_names() {
         assert_eq!(sanitize("my topology/1"), "my_topology_1");
+    }
+
+    #[test]
+    fn current_process_is_alive_with_recorded_start_time() {
+        let state = State::new("demo", vec![], vec![], vec![]);
+        assert!(state.start_time.is_some());
+        assert!(process_alive(&state));
+    }
+
+    #[test]
+    fn mismatched_start_time_is_treated_as_stale() {
+        let mut state = State::new("demo", vec![], vec![], vec![]);
+        state.start_time = Some(0);
+        assert!(!process_alive(&state));
     }
 }

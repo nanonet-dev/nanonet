@@ -1,10 +1,13 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use nanonet::config::SwitchType;
-use nanonet::runtime::{Runtime, state};
+use nanonet::runtime::{Namespace, Runtime, state};
 use nanonet::topology::Topology;
+use signal_hook::consts::{SIGINT, SIGTERM};
 use tracing_subscriber::EnvFilter;
 
 mod repl;
@@ -86,9 +89,16 @@ fn main() -> ExitCode {
 }
 
 fn run() -> nanonet::Result<()> {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM] {
+        if let Err(e) = signal_hook::flag::register(signal, Arc::clone(&shutdown)) {
+            tracing::warn!("cannot register signal handler: {e}");
+        }
+    }
+
     let cli = Cli::parse();
     match cli.command {
-        Some(Command::Up(args)) => command_up(args),
+        Some(Command::Up(args)) => command_up(args, &shutdown),
         Some(Command::Validate { topology }) => command_validate(&topology),
         Some(Command::List) => command_list(),
         Some(Command::Clean { force }) => command_clean(force),
@@ -102,7 +112,7 @@ fn run() -> nanonet::Result<()> {
     }
 }
 
-fn command_up(args: UpArgs) -> nanonet::Result<()> {
+fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
     let mut topology = Topology::from_yaml(&args.topology)?;
     if let Some(name) = args.name {
         topology = topology.with_name(&name);
@@ -130,7 +140,7 @@ fn command_up(args: UpArgs) -> nanonet::Result<()> {
         return Ok(());
     }
 
-    repl::run(&runtime)
+    repl::run(&runtime, shutdown)
 }
 
 fn run_test(runtime: &Runtime, test: TestKind) -> nanonet::Result<()> {
@@ -168,7 +178,7 @@ fn command_list() -> nanonet::Result<()> {
     }
     println!("{:<20} {:<8} {:<8} HOSTS", "NAME", "PID", "STATUS");
     for entry in states {
-        let status = if state::pid_alive(entry.state.pid) {
+        let status = if state::process_alive(&entry.state) {
             "running"
         } else {
             "stale"
@@ -193,7 +203,7 @@ fn command_clean(force: bool) -> nanonet::Result<()> {
 
     let mut failures = 0;
     for entry in states {
-        if state::pid_alive(entry.state.pid) && !force {
+        if state::process_alive(&entry.state) && !force {
             println!(
                 "skipping '{}' (pid {} is still running; use --force to remove it)",
                 entry.state.name, entry.state.pid
@@ -222,7 +232,7 @@ fn command_clean(force: bool) -> nanonet::Result<()> {
 }
 
 fn command_exec(host: &str, command: &[String]) -> nanonet::Result<()> {
-    let namespace = nanonet::runtime::Namespace::new(host);
+    let namespace = resolve_namespace(host)?;
     if !namespace.exists() {
         return Err(nanonet::Error::Command(format!(
             "host namespace '{host}' is not deployed"
@@ -238,6 +248,32 @@ fn command_exec(host: &str, command: &[String]) -> nanonet::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Find the network namespace for a host using state files first so that
+/// deployments using a custom `NANONET_NETNS_DIR` are still reachable from a
+/// different terminal. Prefer an active deployment over a stale one.
+fn resolve_namespace(host: &str) -> nanonet::Result<Namespace> {
+    let default = Namespace::new(host);
+    let states = state::list()?;
+    let mut best: Option<(bool, Namespace)> = None;
+    for entry in states {
+        if !entry.state.hosts.iter().any(|name| name == host) {
+            continue;
+        }
+        let namespace = Namespace::at(&entry.state.netns_dir, host);
+        if !namespace.exists() {
+            continue;
+        }
+        let alive = state::process_alive(&entry.state);
+        if best
+            .as_ref()
+            .is_none_or(|(best_alive, _)| alive && !best_alive)
+        {
+            best = Some((alive, namespace));
+        }
+    }
+    Ok(best.map(|(_, namespace)| namespace).unwrap_or(default))
 }
 
 fn print_topology(topology: &Topology) {
