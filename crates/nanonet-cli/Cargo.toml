@@ -1,6 +1,6 @@
 [package]
 name = "nanonet-cli"
-version = "0.3.0"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.85"
 description = "Command-line interface for nanonet, a native Rust network emulator"
@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
-nanonet = { version = "0.3.0", path = "../nanonet-core" }
+nanonet = { version = "0.1.2", path = "../nanonet-core" }
 rustyline = "19"
 serde_json = "1"
 signal-hook = "0.4"

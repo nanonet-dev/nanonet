@@ -99,8 +99,8 @@ GitHub Release with the tarball and `SHA256SUMS`.
 3. Tag the release and push the tag:
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.1.2
+git push origin v0.1.2
 ```
 
 ### crates.io authentication
