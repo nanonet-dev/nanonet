@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 
 use crate::config::{HostConfig, LinkConfig, LinkParams, SwitchConfig, SwitchType};
 use crate::error::{Error, Result};
@@ -9,6 +10,7 @@ use crate::topology::Topology;
 mod controller;
 pub mod exec;
 mod host;
+mod lab;
 mod link;
 mod namespace;
 mod nat;
@@ -23,9 +25,11 @@ pub use host::{Host, Interface, PingStats};
 pub use link::{Link, NodeKind};
 pub use namespace::Namespace;
 pub use nat::NatGateway;
-pub use netlink::Netlink;
+pub use netlink::{Netlink, NetlinkPool};
 pub use state::State;
 pub use switch::{Switch, SwitchKind};
+
+use lab::LabScope;
 
 #[derive(Clone, Debug, Default)]
 pub struct PingSummary {
@@ -57,6 +61,8 @@ pub struct Runtime {
     controllers: Vec<ControllerProcess>,
     nat: Option<NatGateway>,
     links: Vec<Link>,
+    netlinks: NetlinkPool,
+    netns_dir: Option<PathBuf>,
     state_path: Option<std::path::PathBuf>,
     cleaned: bool,
 }
@@ -66,7 +72,6 @@ struct EndpointSpec<'a> {
     kind: NodeKind,
     iface: &'a str,
     port: u16,
-    index: u32,
 }
 
 impl Runtime {
@@ -83,6 +88,8 @@ impl Runtime {
             controllers: Vec::new(),
             nat: None,
             links: Vec::new(),
+            netlinks: NetlinkPool::new(),
+            netns_dir: None,
             state_path: None,
             cleaned: false,
         };
@@ -98,22 +105,26 @@ impl Runtime {
         let host_configs: Vec<HostConfig> = self.topology.hosts().to_vec();
         let switch_configs: Vec<SwitchConfig> = self.topology.switches().to_vec();
         let link_configs: Vec<LinkConfig> = self.topology.links().to_vec();
+        let scope = LabScope::new(self.topology.name());
+        self.netns_dir = Some(scope.netns_dir().to_path_buf());
 
         // Record intended names before touching the kernel. If the process is
         // killed mid-deployment, `nanonet clean` can still find the resources.
+        let bridge_kernel_names: Vec<String> = switch_configs
+            .iter()
+            .map(|s| scope.root_name(s.name()))
+            .collect();
         let mut provisional = State::new(
             self.topology.name(),
             host_configs.iter().map(|h| h.name().to_string()).collect(),
-            switch_configs
-                .iter()
-                .map(|s| s.name().to_string())
-                .collect(),
+            bridge_kernel_names.clone(),
             Vec::new(),
         );
+        provisional.netns_dir = scope.netns_dir().display().to_string();
         provisional.ovs_bridges = switch_configs
             .iter()
             .filter(|s| matches!(s.switch_type(), SwitchType::OpenvSwitch { .. }))
-            .map(|s| s.name().to_string())
+            .map(|s| scope.root_name(s.name()))
             .collect();
         match state::save(&provisional) {
             Ok(path) => self.state_path = Some(path),
@@ -125,17 +136,18 @@ impl Runtime {
         }
 
         for config in &host_configs {
-            let host = Host::new(config);
+            let host = Host::in_dir(config, scope.netns_dir());
             host.create()?;
             self.hosts.push(host);
         }
 
         let default_controller = self.topology.controller().target().map(str::to_string);
-        for config in &switch_configs {
-            let mut switch = Switch::new(
+        for (config, kernel_name) in switch_configs.iter().zip(bridge_kernel_names.iter()) {
+            let mut switch = Switch::scoped(
                 config.name(),
                 config.switch_type(),
                 default_controller.as_deref(),
+                kernel_name,
             );
             switch.create()?;
             self.bridges.push(switch);
@@ -156,8 +168,9 @@ impl Runtime {
             ports.insert(name.clone(), 1);
         }
 
-        let root = Netlink::root()?;
+        let root = self.netlinks.root()?;
         let mut next_mac: u64 = 1;
+        let mut temp_sequence: u64 = 1;
 
         for config in &link_configs {
             let (kind_a, kind_b) = (
@@ -167,28 +180,81 @@ impl Runtime {
 
             let port_a = next_port(&mut ports, config.node_a())?;
             let port_b = next_port(&mut ports, config.node_b())?;
-            let iface_a = format!("{}-eth{port_a}", config.node_a());
-            let iface_b = format!("{}-eth{port_b}", config.node_b());
-            link::validate_ifname(&iface_a)?;
-            link::validate_ifname(&iface_b)?;
+            let friendly_a = format!("{}-eth{port_a}", config.node_a());
+            let friendly_b = format!("{}-eth{port_b}", config.node_b());
+            link::validate_ifname(&friendly_a)?;
+            link::validate_ifname(&friendly_b)?;
 
-            root.add_veth(&iface_a, &iface_b)?;
-            let index_a = root.require_link_index(&iface_a)?;
-            let index_b = root.require_link_index(&iface_b)?;
+            let temp_a = scope.temp_veth_name(temp_sequence);
+            temp_sequence += 1;
+            let temp_b = scope.temp_veth_name(temp_sequence);
+            temp_sequence += 1;
+            root.add_veth(&temp_a, &temp_b)?;
+            let temp_index_a = root.require_link_index(&temp_a)?;
+            let temp_index_b = root.require_link_index(&temp_b)?;
+
+            let iface_a = match kind_a {
+                NodeKind::Host => {
+                    let host = self
+                        .hosts
+                        .iter()
+                        .find(|h| h.name() == config.node_a())
+                        .ok_or_else(|| {
+                            Error::Config(format!("host '{}' is not deployed", config.node_a()))
+                        })?;
+                    let ns_file = host.namespace().open()?;
+                    root.move_to_fd(temp_index_a, ns_file.as_raw_fd())?;
+                    drop(ns_file);
+                    let host_netlink = self.netlinks.in_namespace(host.namespace())?;
+                    let moved = host_netlink.require_link_index(&temp_a)?;
+                    host_netlink.set_name(moved, &friendly_a)?;
+                    friendly_a.clone()
+                }
+                NodeKind::Switch => {
+                    let kernel_name = scope.root_name(&friendly_a);
+                    if kernel_name != temp_a {
+                        root.set_name(temp_index_a, &kernel_name)?;
+                    }
+                    kernel_name
+                }
+            };
+            let iface_b = match kind_b {
+                NodeKind::Host => {
+                    let host = self
+                        .hosts
+                        .iter()
+                        .find(|h| h.name() == config.node_b())
+                        .ok_or_else(|| {
+                            Error::Config(format!("host '{}' is not deployed", config.node_b()))
+                        })?;
+                    let ns_file = host.namespace().open()?;
+                    root.move_to_fd(temp_index_b, ns_file.as_raw_fd())?;
+                    drop(ns_file);
+                    let host_netlink = self.netlinks.in_namespace(host.namespace())?;
+                    let moved = host_netlink.require_link_index(&temp_b)?;
+                    host_netlink.set_name(moved, &friendly_b)?;
+                    friendly_b.clone()
+                }
+                NodeKind::Switch => {
+                    let kernel_name = scope.root_name(&friendly_b);
+                    if kernel_name != temp_b {
+                        root.set_name(temp_index_b, &kernel_name)?;
+                    }
+                    kernel_name
+                }
+            };
 
             let endpoint_a = EndpointSpec {
                 node: config.node_a(),
                 kind: kind_a,
                 iface: &iface_a,
                 port: port_a,
-                index: index_a,
             };
             let endpoint_b = EndpointSpec {
                 node: config.node_b(),
                 kind: kind_b,
                 iface: &iface_b,
                 port: port_b,
-                index: index_b,
             };
             let params_a = config
                 .params_for(config.node_a())
@@ -215,31 +281,60 @@ impl Runtime {
             });
         }
 
-        for host in &self.hosts {
-            host.configure()?;
-        }
+        // Configure hosts in parallel: each host owns a separate namespace, so
+        // thread-local setns calls and netlink sockets are independent.
+        let pool = &self.netlinks;
+        std::thread::scope(|scope| -> Result<()> {
+            let handles: Vec<_> = self
+                .hosts
+                .iter()
+                .map(|host| {
+                    scope.spawn(move || -> Result<()> {
+                        let netlink = pool.in_namespace(host.namespace())?;
+                        host.configure_with(&netlink)
+                    })
+                })
+                .collect();
+            for handle in handles {
+                match handle.join() {
+                    Ok(result) => result?,
+                    Err(_) => {
+                        return Err(Error::Command("host configuration thread panicked".into()));
+                    }
+                }
+            }
+            Ok(())
+        })?;
         self.configure_static_arp()?;
         if self.topology.nat() {
             let nat_host = self
                 .host("nat0")
                 .ok_or_else(|| Error::Config("NAT gateway host 'nat0' is missing".into()))?;
             let ipbase = self.topology.ipbase();
-            let gateway =
-                NatGateway::setup(nat_host, IpAddr::V4(ipbase.network()), ipbase.prefix_len())?;
+            let gateway = NatGateway::setup_scoped(
+                nat_host,
+                IpAddr::V4(ipbase.network()),
+                ipbase.prefix_len(),
+                Some(&scope),
+            )?;
             self.nat = Some(gateway);
         }
 
         let mut state = State::new(
             self.topology.name(),
             self.hosts.iter().map(|h| h.name().to_string()).collect(),
-            self.bridges.iter().map(|b| b.name().to_string()).collect(),
+            self.bridges
+                .iter()
+                .map(|b| b.kernel_name().to_string())
+                .collect(),
             self.links.iter().map(Link::describe).collect(),
         );
+        state.netns_dir = scope.netns_dir().display().to_string();
         state.ovs_bridges = self
             .bridges
             .iter()
             .filter(|b| b.is_ovs())
-            .map(|b| b.name().to_string())
+            .map(|b| b.kernel_name().to_string())
             .collect();
         if let Some(nat) = &self.nat {
             state.nat_root_iface = Some(nat.root_iface().to_string());
@@ -287,11 +382,7 @@ impl Runtime {
                     })?;
                 host.add_interface(endpoint.iface, endpoint.port, mac);
 
-                let ns_file = host.namespace().open()?;
-                root.move_to_fd(endpoint.index, ns_file.as_raw_fd())?;
-                drop(ns_file);
-
-                let host_netlink = Netlink::in_namespace(Some(host.namespace()))?;
+                let host_netlink = self.netlinks.in_namespace(host.namespace())?;
                 let index = host_netlink.require_link_index(endpoint.iface)?;
                 host_netlink.set_mac(index, mac)?;
                 host_netlink.set_up(index, true)?;
@@ -305,7 +396,8 @@ impl Runtime {
                     .ok_or_else(|| {
                         Error::Config(format!("switch '{}' is not deployed", endpoint.node))
                     })?;
-                switch.attach_port(endpoint.index, endpoint.iface, mac, params, root)?;
+                let index = root.require_link_index(endpoint.iface)?;
+                switch.attach_port(index, endpoint.iface, mac, params, root)?;
             }
         }
 
@@ -343,12 +435,13 @@ impl Runtime {
             }
         }
         for host in &self.hosts {
+            let netlink = self.netlinks.in_namespace(host.namespace())?;
             for peer in &peers {
                 if peer.name == host.name() {
                     continue;
                 }
                 for address in &peer.addresses {
-                    host.add_neighbour(*address, peer.mac)?;
+                    host.add_neighbour_with(&netlink, *address, peer.mac)?;
                 }
             }
         }
@@ -566,7 +659,7 @@ impl Runtime {
     /// affected.
     pub fn set_link_state(&self, node_a: &str, node_b: &str, up: bool) -> Result<usize> {
         let mut affected = 0;
-        let root = Netlink::root()?;
+        let root = self.netlinks.root()?;
 
         for link in &self.links {
             let matches = (link.node_a == node_a && link.node_b == node_b)
@@ -583,7 +676,7 @@ impl Runtime {
                         let host = self.host(node).ok_or_else(|| {
                             Error::Config(format!("host '{node}' is not deployed"))
                         })?;
-                        let netlink = Netlink::in_namespace(Some(host.namespace()))?;
+                        let netlink = self.netlinks.in_namespace(host.namespace())?;
                         let index = netlink.require_link_index(iface)?;
                         netlink.set_up(index, up)?;
                     }
@@ -631,7 +724,7 @@ impl Runtime {
         crate::topology::validate_link_params(a_to_b).map_err(Error::Config)?;
         crate::topology::validate_link_params(b_to_a).map_err(Error::Config)?;
 
-        let root = Netlink::root()?;
+        let root = self.netlinks.root()?;
         let mut affected = 0;
 
         for link in &self.links {
@@ -654,7 +747,7 @@ impl Runtime {
                         let host = self.host(node).ok_or_else(|| {
                             Error::Config(format!("host '{node}' is not deployed"))
                         })?;
-                        let netlink = Netlink::in_namespace(Some(host.namespace()))?;
+                        let netlink = self.netlinks.in_namespace(host.namespace())?;
                         let index = netlink.require_link_index(iface)?;
                         netlink.replace_netem(index, params)?;
                     }
@@ -685,7 +778,7 @@ impl Runtime {
         // Delete root-namespace link ends explicitly before tearing down the
         // bridges they are attached to. Destroying a veth end also destroys
         // its peer, which avoids briefly leaving stale interfaces behind.
-        if let Ok(root) = Netlink::root() {
+        if let Ok(root) = self.netlinks.root() {
             for link in &self.links {
                 if link.kind_a == NodeKind::Switch
                     && let Err(e) = root.delete_link_by_name(&link.iface_a)
@@ -717,6 +810,9 @@ impl Runtime {
             controller.kill();
         }
         self.controllers.clear();
+        if let Some(path) = self.netns_dir.take() {
+            lab::remove_netns_dir(&path);
+        }
         if let Some(path) = self.state_path.take()
             && let Err(e) = state::remove(&path)
         {

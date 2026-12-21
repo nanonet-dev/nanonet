@@ -7,12 +7,13 @@ use super::ovs;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwitchKind {
     LinuxBridge,
-    OpenVSwitch,
+    OpenvSwitch,
 }
 
 /// A layer-2 switch: either a Linux bridge or an Open vSwitch bridge.
 pub struct Switch {
     name: String,
+    kernel_name: String,
     kind: SwitchKind,
     ifindex: Option<u32>,
     controller: Option<String>,
@@ -20,16 +21,29 @@ pub struct Switch {
 
 impl Switch {
     pub fn new(name: &str, switch_type: &SwitchType, default_controller: Option<&str>) -> Self {
+        Self::scoped(name, switch_type, default_controller, "")
+    }
+
+    /// Create a switch whose kernel bridge/OVS name is prefixed for lab
+    /// isolation while `name()` remains the user-facing topology name.
+    pub fn scoped(
+        name: &str,
+        switch_type: &SwitchType,
+        default_controller: Option<&str>,
+        kernel_name: &str,
+    ) -> Self {
         match switch_type {
             SwitchType::LinuxBridge => Self {
                 name: name.to_string(),
+                kernel_name: kernel_name.to_string(),
                 kind: SwitchKind::LinuxBridge,
                 ifindex: None,
                 controller: None,
             },
             SwitchType::OpenvSwitch { controller } => Self {
                 name: name.to_string(),
-                kind: SwitchKind::OpenVSwitch,
+                kernel_name: kernel_name.to_string(),
+                kind: SwitchKind::OpenvSwitch,
                 ifindex: None,
                 controller: controller
                     .clone()
@@ -42,6 +56,15 @@ impl Switch {
         &self.name
     }
 
+    /// Name of the actual kernel bridge or OVS bridge.
+    pub fn kernel_name(&self) -> &str {
+        if self.kernel_name.is_empty() {
+            &self.name
+        } else {
+            &self.kernel_name
+        }
+    }
+
     pub fn ifindex(&self) -> Option<u32> {
         self.ifindex
     }
@@ -51,7 +74,7 @@ impl Switch {
     }
 
     pub fn is_ovs(&self) -> bool {
-        self.kind == SwitchKind::OpenVSwitch
+        self.kind == SwitchKind::OpenvSwitch
     }
 
     pub fn controller(&self) -> Option<&str> {
@@ -62,13 +85,15 @@ impl Switch {
         match self.kind {
             SwitchKind::LinuxBridge => {
                 let netlink = Netlink::root()?;
-                netlink.add_bridge(&self.name)?;
-                let index = netlink.require_link_index(&self.name)?;
+                netlink.add_bridge(self.kernel_name())?;
+                let index = netlink.require_link_index(self.kernel_name())?;
                 netlink.set_up(index, true)?;
                 self.ifindex = Some(index);
                 Ok(())
             }
-            SwitchKind::OpenVSwitch => ovs::create_bridge(&self.name, self.controller.as_deref()),
+            SwitchKind::OpenvSwitch => {
+                ovs::create_bridge(self.kernel_name(), self.controller.as_deref())
+            }
         }
     }
 
@@ -91,8 +116,8 @@ impl Switch {
                 root.set_up(port_index, true)?;
                 root.replace_netem(port_index, params)?;
             }
-            SwitchKind::OpenVSwitch => {
-                ovs::add_port(&self.name, iface)?;
+            SwitchKind::OpenvSwitch => {
+                ovs::add_port(self.kernel_name(), iface)?;
                 root.set_mac(port_index, mac)?;
                 root.set_up(port_index, true)?;
                 root.replace_netem(port_index, params)?;
@@ -103,14 +128,14 @@ impl Switch {
 
     pub fn delete(&self) -> Result<()> {
         match self.kind {
-            SwitchKind::LinuxBridge => Netlink::root()?.delete_link_by_name(&self.name),
-            SwitchKind::OpenVSwitch => ovs::delete_bridge(&self.name),
+            SwitchKind::LinuxBridge => Netlink::root()?.delete_link_by_name(self.kernel_name()),
+            SwitchKind::OpenvSwitch => ovs::delete_bridge(self.kernel_name()),
         }
     }
 
     pub fn set_controller(&self, target: Option<&str>) -> Result<()> {
         match self.kind {
-            SwitchKind::OpenVSwitch => ovs::set_controller(&self.name, target),
+            SwitchKind::OpenvSwitch => ovs::set_controller(self.kernel_name(), target),
             SwitchKind::LinuxBridge => Err(Error::Unsupported(
                 "controllers can only be attached to Open vSwitch bridges".into(),
             )),

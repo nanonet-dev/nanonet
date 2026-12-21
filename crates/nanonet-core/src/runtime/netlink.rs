@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::RawFd;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use futures_util::{StreamExt, TryStreamExt};
 use rtnetlink::packet_core::{
@@ -16,14 +18,27 @@ use crate::error::Result;
 
 use super::namespace::Namespace;
 
+/// Shared Tokio runtime driving every rtnetlink connection in the process.
+fn netlink_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("nanonet-netlink")
+            .enable_all()
+            .build()
+            .expect("failed to build nanonet netlink runtime")
+    })
+}
+
 /// A synchronous facade over rtnetlink.
 ///
-/// A new current-thread runtime and netlink socket are created per session.
-/// The socket is created while the calling thread is inside the target network
-/// namespace and remains bound to that namespace even after the thread returns
-/// to the root namespace, so the guard is released immediately.
+/// Each `Netlink` owns a netlink socket created while the calling thread is
+/// inside the target network namespace. The socket remains bound to that
+/// namespace after the guard is released. Requests are driven by a shared
+/// Tokio runtime so creating a handle is cheap and handles can be reused for
+/// the lifetime of a deployment.
 pub struct Netlink {
-    runtime: tokio::runtime::Runtime,
     handle: Handle,
 }
 
@@ -38,22 +53,20 @@ impl Netlink {
             None => None,
         };
 
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let runtime = netlink_runtime();
         let handle = {
             let _enter = runtime.enter();
             let (connection, handle, _) = rtnetlink::new_connection()?;
-            tokio::spawn(connection);
+            runtime.spawn(connection);
             handle
         };
         drop(guard);
 
-        Ok(Self { runtime, handle })
+        Ok(Self { handle })
     }
 
     fn block_on<F: Future>(&self, future: F) -> F::Output {
-        self.runtime.block_on(future)
+        netlink_runtime().block_on(future)
     }
 
     fn handle(&self) -> Handle {
@@ -165,6 +178,20 @@ impl Netlink {
             handle
                 .link()
                 .change(LinkUnspec::new_with_index(index).mtu(mtu).build())
+                .execute()
+                .await?;
+            Ok(())
+        })
+    }
+
+    /// Rename an interface inside the namespace this handle belongs to.
+    pub fn set_name(&self, index: u32, name: &str) -> Result<()> {
+        let handle = self.handle();
+        let name = name.to_string();
+        self.block_on(async move {
+            handle
+                .link()
+                .change(LinkUnspec::new_with_index(index).name(name).build())
                 .execute()
                 .await?;
             Ok(())
@@ -340,6 +367,42 @@ impl Netlink {
             }
             Ok(())
         })
+    }
+}
+
+/// Cache of rtnetlink handles keyed by target namespace.
+///
+/// Deployment touches the same host namespace many times (links, addresses,
+/// gateways, static neighbours). Reusing one socket per namespace avoids
+/// per-operation socket creation and lets independent namespaces be configured
+/// concurrently without sharing a thread-bound namespace guard.
+#[derive(Default)]
+pub struct NetlinkPool {
+    handles: Mutex<HashMap<String, Arc<Netlink>>>,
+}
+
+impl NetlinkPool {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn root(&self) -> Result<Arc<Netlink>> {
+        self.get_or_create("\0root", None)
+    }
+
+    pub fn in_namespace(&self, namespace: &Namespace) -> Result<Arc<Netlink>> {
+        let key = namespace.path().to_string_lossy().to_string();
+        self.get_or_create(&key, Some(namespace))
+    }
+
+    fn get_or_create(&self, key: &str, namespace: Option<&Namespace>) -> Result<Arc<Netlink>> {
+        let mut handles = self.handles.lock().expect("netlink pool mutex poisoned");
+        if let Some(handle) = handles.get(key) {
+            return Ok(Arc::clone(handle));
+        }
+        let handle = Arc::new(Netlink::in_namespace(namespace)?);
+        handles.insert(key.to_string(), Arc::clone(&handle));
+        Ok(handle)
     }
 }
 

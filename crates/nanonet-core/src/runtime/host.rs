@@ -52,9 +52,15 @@ pub struct Host {
 
 impl Host {
     pub fn new(config: &HostConfig) -> Self {
+        Self::in_dir(config, &super::namespace::netns_dir())
+    }
+
+    /// Create a host whose namespace lives in a specific namespace directory,
+    /// such as a lab-scoped directory for concurrent deployments.
+    pub fn in_dir(config: &HostConfig, netns_dir: &Path) -> Self {
         Self {
             name: config.name().to_string(),
-            namespace: Namespace::new(config.name()),
+            namespace: Namespace::at(netns_dir, config.name()),
             ip: config.ip(),
             subnet_mask: config.subnet_mask(),
             ipv6: config.ipv6(),
@@ -135,6 +141,11 @@ impl Host {
     /// would make them look reachable from inside the host itself.
     pub fn configure(&self) -> Result<()> {
         let netlink = Netlink::in_namespace(Some(&self.namespace))?;
+        self.configure_with(&netlink)
+    }
+
+    /// Bring up the host using an existing netlink handle for its namespace.
+    pub fn configure_with(&self, netlink: &Netlink) -> Result<()> {
         let lo = netlink.require_link_index("lo")?;
         netlink.set_up(lo, true)?;
 
@@ -156,10 +167,20 @@ impl Host {
     /// Add a static neighbour entry for `target` on this host's first
     /// interface.
     pub fn add_neighbour(&self, target: IpAddr, mac: [u8; 6]) -> Result<()> {
+        let netlink = Netlink::in_namespace(Some(&self.namespace))?;
+        self.add_neighbour_with(&netlink, target, mac)
+    }
+
+    /// Add a static neighbour entry using an existing netlink handle.
+    pub fn add_neighbour_with(
+        &self,
+        netlink: &Netlink,
+        target: IpAddr,
+        mac: [u8; 6],
+    ) -> Result<()> {
         let Some(interface) = self.first_interface() else {
             return Ok(());
         };
-        let netlink = Netlink::in_namespace(Some(&self.namespace))?;
         let target_index = netlink.require_link_index(&interface.name)?;
         let family_v4 = match (target, self.ip) {
             (IpAddr::V4(_), _) => true,

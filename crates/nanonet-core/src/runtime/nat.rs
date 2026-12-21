@@ -4,6 +4,7 @@ use std::os::fd::AsRawFd;
 use crate::error::{Error, Result};
 
 use super::host::Host;
+use super::lab::LabScope;
 use super::netlink::Netlink;
 
 const VETH_ROOT: &str = "nat0-root";
@@ -24,10 +25,26 @@ pub struct NatGateway {
 
 impl NatGateway {
     pub fn setup(nat_host: &Host, topology_network: IpAddr, prefix_len: u8) -> Result<Self> {
+        Self::setup_scoped(nat_host, topology_network, prefix_len, None)
+    }
+
+    pub fn setup_scoped(
+        nat_host: &Host,
+        topology_network: IpAddr,
+        prefix_len: u8,
+        scope: Option<&LabScope>,
+    ) -> Result<Self> {
+        let root_iface = scope
+            .map(|scope| scope.root_name(VETH_ROOT))
+            .unwrap_or_else(|| VETH_ROOT.to_string());
+        let nat_iface = VETH_NAT.to_string();
+        let temp_nat = scope
+            .map(|scope| scope.temp_veth_name(0xffff))
+            .unwrap_or_else(|| VETH_NAT.to_string());
         let root = Netlink::root()?;
-        root.add_veth(VETH_NAT, VETH_ROOT)?;
-        let root_index = root.require_link_index(VETH_ROOT)?;
-        let nat_root_index = root.require_link_index(VETH_NAT)?;
+        root.add_veth(&root_iface, &temp_nat)?;
+        let root_index = root.require_link_index(&root_iface)?;
+        let nat_root_index = root.require_link_index(&temp_nat)?;
         let ns_file = nat_host.namespace().open()?;
         root.move_to_fd(nat_root_index, ns_file.as_raw_fd())?;
         drop(ns_file);
@@ -37,7 +54,11 @@ impl NatGateway {
         root.add_address(root_index, IpAddr::V4(UPSTREAM_ROOT_IP), UPSTREAM_PREFIX)?;
 
         let nat_netlink = Netlink::in_namespace(Some(nat_host.namespace()))?;
-        let nat_index = nat_netlink.require_link_index(VETH_NAT)?;
+        let nat_index = nat_netlink.require_link_index(&temp_nat)?;
+        if temp_nat != nat_iface {
+            nat_netlink.set_name(nat_index, &nat_iface)?;
+        }
+        let nat_index = nat_netlink.require_link_index(&nat_iface)?;
         nat_netlink.set_mac(nat_index, [0x02, 0x00, 0x00, 0x00, 0x00, 0xfd])?;
         nat_netlink.set_up(nat_index, true)?;
         nat_netlink.add_address(nat_index, IpAddr::V4(UPSTREAM_NAT_IP), UPSTREAM_PREFIX)?;
@@ -62,8 +83,8 @@ impl NatGateway {
 
         Ok(Self {
             nat_host: nat_host.name().to_string(),
-            root_iface: VETH_ROOT.to_string(),
-            nat_iface: VETH_NAT.to_string(),
+            root_iface,
+            nat_iface,
             route: Some((topology_network, prefix_len, gateway)),
             previous_ip_forward,
         })

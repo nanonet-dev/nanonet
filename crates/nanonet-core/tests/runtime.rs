@@ -52,6 +52,52 @@ fn small_topology(name: &str) -> Topology {
 
 #[test]
 #[ignore]
+fn concurrent_labs_with_same_node_names_are_isolated() {
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let build = |name: &str, ipbase: &str| {
+        Topology::new()
+            .with_name(name)
+            .with_ipbase(ipbase)
+            .add_host_auto("h1", 24)
+            .add_host_auto("h2", 24)
+            .add_switch("s1", SwitchType::LinuxBridge)
+            .connect("h1", "s1")
+            .connect("h2", "s1")
+            .build()
+            .unwrap()
+    };
+    let (result_a, result_b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            let runtime = Runtime::deploy(build("lab-a", "10.60.0.0/24")).unwrap();
+            let summary = runtime.ping_all(2);
+            (summary, runtime)
+        });
+        let b = scope.spawn(|| {
+            let runtime = Runtime::deploy(build("lab-b", "10.61.0.0/24")).unwrap();
+            let summary = runtime.ping_all(2);
+            (summary, runtime)
+        });
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let (summary_a, runtime_a) = result_a;
+    let (summary_b, runtime_b) = result_b;
+    assert!(summary_a.success(), "{:?}", summary_a.failures);
+    assert!(summary_b.success(), "{:?}", summary_b.failures);
+    assert_ne!(
+        runtime_a.switch("s1").unwrap().kernel_name(),
+        runtime_b.switch("s1").unwrap().kernel_name()
+    );
+    drop(runtime_a);
+    drop(runtime_b);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
 fn teardown_kills_processes_running_inside_namespaces() {
     let root = temp_root();
     // SAFETY: this test runs alone under the `--ignored` filter.

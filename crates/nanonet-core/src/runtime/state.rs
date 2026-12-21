@@ -165,6 +165,7 @@ pub fn cleanup(state: &State) -> Vec<String> {
     {
         errors.push(format!("restoring ip_forward: {e}"));
     }
+    super::lab::remove_netns_dir(Path::new(&state.netns_dir));
 
     if !state.bridges.is_empty() {
         let mut netlink: Option<Netlink> = None;

@@ -76,8 +76,19 @@ impl Namespace {
             .path
             .parent()
             .ok_or_else(|| Error::Namespace("netns path has no parent".into()))?;
-        fs::create_dir_all(dir)?;
-        make_shared(dir)?;
+        let base = netns_dir();
+        // Lab-scoped namespace directories live beneath the base namespace
+        // directory. Keep mount propagation shared on the base directory
+        // instead of turning each lab directory into a separate mount point,
+        // so lab directories can be removed cleanly on teardown.
+        if dir != base && dir.starts_with(&base) {
+            fs::create_dir_all(&base)?;
+            make_shared(&base)?;
+            fs::create_dir_all(dir)?;
+        } else {
+            fs::create_dir_all(dir)?;
+            make_shared(dir)?;
+        }
 
         OpenOptions::new()
             .write(true)
