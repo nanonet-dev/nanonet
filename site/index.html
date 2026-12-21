@@ -120,7 +120,7 @@
       <section id="overview">
         <h2>What it is</h2>
         <p>
-          nanonet is a Mininet-inspired network emulator. A topology can be described in YAML,
+          nanonet is a native Linux network emulator. A topology can be described in YAML,
           from a built-in template, or with the Rust library API; deploying it creates real
           Linux namespaces, bridges, veth links and traffic-control rules.
         </p>
@@ -134,7 +134,7 @@
           <li>Hosts are persistent <code>netns</code> bind mounts under <code>/run/netns</code>.</li>
           <li>Switches are Linux bridges in the root namespace or Open vSwitch bridges managed through OVSDB.</li>
           <li>Links are veth pairs with deterministic or sequential MACs and netem shaping on both ends.</li>
-          <li>Includes an interactive Mininet-style REPL, crash-recovery state, and a Rust library API.</li>
+          <li>Includes an interactive shell, crash-recovery state, and a Rust library API.</li>
           <li>Early beta (<code>v0.3.0</code>); root is required for deployment, while <code>nanonet validate</code> needs no privileges.</li>
         </ul>
         <figure>
@@ -363,7 +363,7 @@ ovs-vsctl ... · dpctl show|dump-ports [bridge] · sh &lt;command&gt; · source 
         <p class="muted">
           More detail:
           <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/architecture.md">architecture.md</a> and
-          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/mininet_compat.md">mininet_compat.md</a>.
+          <a href="https://github.com/nanonet-project/nanonet/blob/main/docs/compatibility.md">compatibility.md</a>.
         </p>
       </section>
     </main>

@@ -111,7 +111,7 @@ pub enum MacPolicy {
     /// Deterministic hash of node name and port (the original nanonet scheme).
     #[default]
     Hashed,
-    /// Sequential locally-administered addresses, similar to Mininet's `--mac`.
+    /// Sequential locally-administered addresses (`--mac`).
     Sequential,
 }
 
@@ -229,10 +229,13 @@ impl SwitchConfig {
     }
 }
 
-/// Parameters applied to both ends of a virtual link.
+/// Traffic-control parameters for one link direction.
 ///
-/// Traffic-control parameters are parsed and validated here; applying them is
-/// handled by the runtime traffic-control layer.
+/// A qdisc installed on an endpoint's interface shapes traffic leaving that
+/// interface. Parameters therefore describe one direction: `node_a`'s
+/// parameters shape `node_a -> node_b`, while `node_b`'s parameters shape
+/// `node_b -> node_a`. Delay and jitter are one-way per direction; a
+/// symmetric link with `delay: 5ms` yields roughly 10 ms round-trip time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LinkParams {
     pub bandwidth_kbps: Option<u64>,
@@ -250,11 +253,17 @@ impl LinkParams {
     }
 }
 
+/// Link configuration with optional asymmetric reverse-direction parameters.
+///
+/// `params` apply to `node_a -> node_b`. When `reverse_params` is `None`, the
+/// same parameters apply to `node_b -> node_a`. When set, `reverse_params`
+/// fully describes `node_b -> node_a`.
 #[derive(Clone, Debug)]
 pub struct LinkConfig {
     node_a: String,
     node_b: String,
     params: LinkParams,
+    reverse_params: Option<LinkParams>,
 }
 
 impl LinkConfig {
@@ -263,6 +272,21 @@ impl LinkConfig {
             node_a: node_a.to_string(),
             node_b: node_b.to_string(),
             params,
+            reverse_params: None,
+        }
+    }
+
+    pub fn new_directional(
+        node_a: &str,
+        node_b: &str,
+        params: LinkParams,
+        reverse_params: LinkParams,
+    ) -> Self {
+        Self {
+            node_a: node_a.to_string(),
+            node_b: node_b.to_string(),
+            params,
+            reverse_params: Some(reverse_params),
         }
     }
 
@@ -274,12 +298,45 @@ impl LinkConfig {
         &self.node_b
     }
 
+    /// Parameters for `node_a -> node_b`.
     pub fn params(&self) -> &LinkParams {
         &self.params
     }
 
+    /// Parameters for `node_b -> node_a`.
+    pub fn reverse_params(&self) -> &LinkParams {
+        self.reverse_params.as_ref().unwrap_or(&self.params)
+    }
+
+    /// Return the shaping parameters for traffic leaving `node`.
+    pub fn params_for(&self, node: &str) -> Option<&LinkParams> {
+        if node == self.node_a {
+            Some(self.params())
+        } else if node == self.node_b {
+            Some(self.reverse_params())
+        } else {
+            None
+        }
+    }
+
+    pub fn is_asymmetric(&self) -> bool {
+        self.reverse_params
+            .as_ref()
+            .is_some_and(|reverse| reverse != &self.params)
+    }
+
     pub fn set_params(&mut self, params: LinkParams) {
         self.params = params;
+        self.reverse_params = None;
+    }
+
+    pub fn set_directional_params(&mut self, params: LinkParams, reverse_params: LinkParams) {
+        self.params = params;
+        self.reverse_params = Some(reverse_params);
+    }
+
+    pub fn clear_reverse_params(&mut self) {
+        self.reverse_params = None;
     }
 }
 

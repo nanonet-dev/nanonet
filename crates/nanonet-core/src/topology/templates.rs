@@ -1,8 +1,7 @@
-//! Mininet-style topology templates.
+//! Compact topology templates.
 //!
-//! Templates are parsed from the same compact syntax used by Mininet's
-//! `--topo` option: `single,4`, `reversed,3`, `linear,3,2`, `tree,2,2` and
-//! `torus,2,3`.
+//! Templates use a compact syntax: `single,4`, `reversed,3`, `linear,3,2`,
+//! `tree,2,2` and `torus,2,3`.
 
 use std::collections::HashSet;
 
@@ -132,7 +131,7 @@ impl TopoSpec {
 }
 
 impl Topology {
-    /// Build a topology from a Mininet-style specification string.
+    /// Build a topology from a compact template specification.
     pub fn from_template(spec: &str, switch_type: SwitchType) -> Result<Self> {
         TopoSpec::parse(spec)?.build(switch_type, None)
     }

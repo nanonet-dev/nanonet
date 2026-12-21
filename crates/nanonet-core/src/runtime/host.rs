@@ -18,6 +18,24 @@ pub struct Interface {
     pub mac: [u8; 6],
 }
 
+/// Parsed statistics from an ICMP echo measurement.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PingStats {
+    pub sent: u32,
+    pub received: u32,
+    pub loss_percent: f64,
+    pub rtt_min_ms: Option<f64>,
+    pub rtt_avg_ms: Option<f64>,
+    pub rtt_max_ms: Option<f64>,
+    pub rtt_mdev_ms: Option<f64>,
+}
+
+impl PingStats {
+    pub fn success(&self) -> bool {
+        self.sent > 0 && self.received == self.sent
+    }
+}
+
 /// A host is a persistent network namespace with an isolated loopback and one
 /// or more veth interfaces.
 pub struct Host {
@@ -242,6 +260,30 @@ impl Host {
         Ok(output.status.success())
     }
 
+    /// Run `count` ICMP echo requests and parse loss and RTT statistics.
+    pub fn ping_stats(&self, target: IpAddr, count: u32, timeout_secs: u32) -> Result<PingStats> {
+        let interval = if count > 1 {
+            format!(" -i {:.3}", (timeout_secs.max(1) as f64) / (count as f64))
+        } else {
+            String::new()
+        };
+        let command = match target {
+            IpAddr::V4(_) => format!("ping -c {count} -W {timeout_secs}{interval} {target}"),
+            IpAddr::V6(_) => format!("ping -6 -c {count} -W {timeout_secs}{interval} {target}"),
+        };
+        let output = self.output_shell(&command)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let text = format!("{stdout}\n{stderr}");
+        let stats = parse_ping_stats(&text, count);
+        if stats.sent == 0 && !output.status.success() {
+            return Err(Error::Command(format!(
+                "ping failed before sending packets: {text}"
+            )));
+        }
+        Ok(stats)
+    }
+
     fn command(&self, command: &str) -> Result<(Command, std::fs::File)> {
         if command.trim().is_empty() {
             return Err(Error::Command("empty command".into()));
@@ -250,5 +292,95 @@ impl Host {
         process.arg("-c").arg(command);
         let ns_file = attach_namespace(&mut process, &self.namespace)?;
         Ok((process, ns_file))
+    }
+}
+
+fn parse_ping_stats(text: &str, default_count: u32) -> PingStats {
+    let mut stats = PingStats {
+        sent: default_count,
+        ..PingStats::default()
+    };
+    let mut parsed_summary = false;
+    for line in text.lines() {
+        let lowercase = line.to_ascii_lowercase();
+        if lowercase.contains("packets transmitted") || lowercase.contains("packets received") {
+            let segments: Vec<&str> = lowercase.split(',').collect();
+            for segment in &segments {
+                let number = segment
+                    .split_whitespace()
+                    .next()
+                    .and_then(|token| token.parse::<u32>().ok());
+                if segment.contains("transmitted")
+                    && let Some(value) = number
+                {
+                    stats.sent = value;
+                    parsed_summary = true;
+                } else if segment.contains("received")
+                    && let Some(value) = number
+                {
+                    stats.received = value;
+                } else if segment.contains("loss") {
+                    for token in segment.split_whitespace() {
+                        if let Some(percent) = token
+                            .trim_end_matches("%,")
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|_| token.contains('%'))
+                        {
+                            stats.loss_percent = percent;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, rest)) = lowercase.split_once("min/avg/max") {
+            if let Some((_, values)) = rest.split_once('=') {
+                let values = values.split_whitespace().next().unwrap_or("");
+                let parts: Vec<Option<f64>> =
+                    values.split('/').map(|p| p.parse::<f64>().ok()).collect();
+                if parts.len() >= 3 {
+                    stats.rtt_min_ms = parts[0];
+                    stats.rtt_avg_ms = parts[1];
+                    stats.rtt_max_ms = parts[2];
+                    stats.rtt_mdev_ms = parts.get(3).copied().flatten();
+                }
+            }
+        }
+    }
+    if parsed_summary && stats.loss_percent == 0.0 && stats.received < stats.sent {
+        stats.loss_percent = if stats.sent == 0 {
+            100.0
+        } else {
+            100.0 * f64::from(stats.sent - stats.received) / f64::from(stats.sent)
+        };
+    }
+    stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_iputils_ping_summary() {
+        let text = "3 packets transmitted, 2 received, 33.3333% packet loss, time 2003ms\n\
+                    rtt min/avg/max/mdev = 10.123/12.456/14.789/1.111 ms";
+        let stats = parse_ping_stats(text, 3);
+        assert_eq!(stats.sent, 3);
+        assert_eq!(stats.received, 2);
+        assert!((stats.loss_percent - 33.3333).abs() < 0.01);
+        assert_eq!(stats.rtt_min_ms, Some(10.123));
+        assert_eq!(stats.rtt_avg_ms, Some(12.456));
+    }
+
+    #[test]
+    fn parses_busybox_ping_summary() {
+        let text = "2 packets transmitted, 2 packets received, 0% packet loss\n\
+                    round-trip min/avg/max = 1.0/1.5/2.0 ms";
+        let stats = parse_ping_stats(text, 2);
+        assert!(stats.success());
+        assert_eq!(stats.loss_percent, 0.0);
+        assert_eq!(stats.rtt_avg_ms, Some(1.5));
     }
 }

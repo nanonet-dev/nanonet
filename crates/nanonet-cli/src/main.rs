@@ -16,7 +16,7 @@ mod repl;
 #[command(
     name = "nanonet",
     version,
-    about = "Native Rust network emulator with a Mininet-style CLI"
+    about = "Native Rust network emulator with an interactive shell"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -67,7 +67,7 @@ struct UpArgs {
     #[arg(long)]
     controller: Option<String>,
 
-    /// Use deterministic sequential MAC addresses (Mininet --mac style).
+    /// Use deterministic sequential MAC addresses.
     #[arg(long)]
     mac: bool,
 

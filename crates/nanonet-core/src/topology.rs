@@ -145,7 +145,7 @@ impl Topology {
         }
     }
 
-    /// Replace the parameters of every link.
+    /// Replace the parameters of every link with symmetric shaping.
     pub fn override_link_params(&mut self, params: LinkParams) {
         for link in &mut self.links {
             link.set_params(params.clone());
@@ -263,6 +263,26 @@ impl Topology {
             return self;
         }
         self.links.push(LinkConfig::new(node_a, node_b, params));
+        self
+    }
+
+    /// Connect two nodes with separate shaping parameters per direction.
+    ///
+    /// `a_to_b` shapes traffic leaving `node_a`; `b_to_a` shapes traffic
+    /// leaving `node_b`.
+    pub fn connect_directional(
+        mut self,
+        node_a: &str,
+        node_b: &str,
+        a_to_b: LinkParams,
+        b_to_a: LinkParams,
+    ) -> Self {
+        if node_a == node_b {
+            self.record_error(format!("cannot link node '{node_a}' to itself"));
+            return self;
+        }
+        self.links
+            .push(LinkConfig::new_directional(node_a, node_b, a_to_b, b_to_a));
         self
     }
 
@@ -425,22 +445,42 @@ impl Topology {
         }
 
         for link in file.links {
-            let params = match LinkParamsFile::into_params(
-                link.bandwidth,
-                link.delay,
-                link.jitter,
-                link.loss,
-                link.corrupt,
-                link.reorder,
-                link.max_queue_size,
-            ) {
+            let forward = FileLinkParams {
+                bandwidth: link.bandwidth,
+                delay: link.delay,
+                jitter: link.jitter,
+                loss: link.loss,
+                corrupt: link.corrupt,
+                reorder: link.reorder,
+                max_queue_size: link.max_queue_size,
+            };
+            let params = match forward.clone().into_params() {
                 Ok(params) => params,
                 Err(e) => {
                     topo.record_error(format!("link {} <-> {}: {e}", link.node_a, link.node_b));
                     continue;
                 }
             };
-            topo = topo.connect_with_params(&link.node_a, &link.node_b, params);
+            if let Some(reverse_file) = link.reverse {
+                // Reverse-direction fields override the symmetric parameters
+                // field-by-field, so `bw`/`delay` remain shared unless
+                // explicitly overridden.
+                let mut reverse = params.clone();
+                match reverse_file.apply_overrides(&mut reverse) {
+                    Ok(()) => {
+                        topo =
+                            topo.connect_directional(&link.node_a, &link.node_b, params, reverse);
+                    }
+                    Err(e) => {
+                        topo.record_error(format!(
+                            "link {} <-> {} reverse: {e}",
+                            link.node_a, link.node_b
+                        ));
+                    }
+                }
+            } else {
+                topo = topo.connect_with_params(&link.node_a, &link.node_b, params);
+            }
         }
 
         Ok(topo)
@@ -506,6 +546,13 @@ impl Topology {
             validate_link_params(link.params()).map_err(|message| {
                 Error::Topology(format!(
                     "link {} <-> {}: {message}",
+                    link.node_a(),
+                    link.node_b()
+                ))
+            })?;
+            validate_link_params(link.reverse_params()).map_err(|message| {
+                Error::Topology(format!(
+                    "link {} <-> {} reverse: {message}",
                     link.node_a(),
                     link.node_b()
                 ))
@@ -821,22 +868,25 @@ struct FileLink {
     corrupt: Option<f64>,
     reorder: Option<f64>,
     max_queue_size: Option<u32>,
+    /// Optional b -> a overrides applied on top of the symmetric fields.
+    reverse: Option<FileLinkParams>,
 }
 
-struct LinkParamsFile;
+#[derive(Clone, Debug, Default, Deserialize)]
+struct FileLinkParams {
+    #[serde(alias = "bw")]
+    bandwidth: Option<f64>,
+    delay: Option<String>,
+    jitter: Option<String>,
+    loss: Option<f64>,
+    corrupt: Option<f64>,
+    reorder: Option<f64>,
+    max_queue_size: Option<u32>,
+}
 
-impl LinkParamsFile {
-    #[allow(clippy::too_many_arguments)]
-    fn into_params(
-        bandwidth: Option<f64>,
-        delay: Option<String>,
-        jitter: Option<String>,
-        loss: Option<f64>,
-        corrupt: Option<f64>,
-        reorder: Option<f64>,
-        max_queue_size: Option<u32>,
-    ) -> Result<LinkParams> {
-        let bandwidth_kbps = match bandwidth {
+impl FileLinkParams {
+    fn into_params(self) -> Result<LinkParams> {
+        let bandwidth_kbps = match self.bandwidth {
             Some(bw) if !bw.is_finite() || bw <= 0.0 => {
                 return Err(Error::Topology(
                     "bandwidth must be a finite number greater than zero".into(),
@@ -845,11 +895,15 @@ impl LinkParamsFile {
             Some(bw) => Some((bw * 1000.0).round() as u64),
             None => None,
         };
-        let delay = delay.map(|d| parse_duration(&d)).transpose()?;
-        let jitter = jitter.map(|d| parse_duration(&d)).transpose()?;
-        for (name, value) in [("loss", loss), ("corrupt", corrupt), ("reorder", reorder)] {
+        let delay = self.delay.map(|d| parse_duration(&d)).transpose()?;
+        let jitter = self.jitter.map(|d| parse_duration(&d)).transpose()?;
+        for (name, value) in [
+            ("loss", self.loss),
+            ("corrupt", self.corrupt),
+            ("reorder", self.reorder),
+        ] {
             if let Some(value) = value
-                && !(0.0..=100.0).contains(&value)
+                && (!value.is_finite() || !(0.0..=100.0).contains(&value))
             {
                 return Err(Error::Topology(format!(
                     "{name} must be between 0 and 100 percent"
@@ -859,7 +913,7 @@ impl LinkParamsFile {
         if jitter.is_some() && delay.is_none() {
             return Err(Error::Topology("jitter requires delay".into()));
         }
-        if max_queue_size == Some(0) {
+        if self.max_queue_size == Some(0) {
             return Err(Error::Topology(
                 "max_queue_size must be greater than zero".into(),
             ));
@@ -868,11 +922,42 @@ impl LinkParamsFile {
             bandwidth_kbps,
             delay,
             jitter,
-            loss,
-            corrupt,
-            reorder,
-            max_queue_size,
+            loss: self.loss,
+            corrupt: self.corrupt,
+            reorder: self.reorder,
+            max_queue_size: self.max_queue_size,
         })
+    }
+
+    fn apply_overrides(self, target: &mut LinkParams) -> Result<()> {
+        if let Some(bw) = self.bandwidth {
+            if !bw.is_finite() || bw <= 0.0 {
+                return Err(Error::Topology(
+                    "bandwidth must be a finite number greater than zero".into(),
+                ));
+            }
+            target.bandwidth_kbps = Some((bw * 1000.0).round() as u64);
+        }
+        if let Some(delay) = self.delay {
+            target.delay = Some(parse_duration(&delay)?);
+        }
+        if let Some(jitter) = self.jitter {
+            target.jitter = Some(parse_duration(&jitter)?);
+        }
+        if let Some(loss) = self.loss {
+            target.loss = Some(loss);
+        }
+        if let Some(corrupt) = self.corrupt {
+            target.corrupt = Some(corrupt);
+        }
+        if let Some(reorder) = self.reorder {
+            target.reorder = Some(reorder);
+        }
+        if let Some(limit) = self.max_queue_size {
+            target.max_queue_size = Some(limit);
+        }
+        validate_link_params(target).map_err(Error::Topology)?;
+        Ok(())
     }
 }
 
@@ -897,9 +982,21 @@ pub fn parse_mac(value: &str) -> std::result::Result<[u8; 6], String> {
 }
 
 /// Parse a link-parameter specification such as
-/// `bw=10,delay=5ms,loss=1` or Mininet's `tc,bw=10,delay=5ms`.
+/// `bw=10,delay=5ms,loss=1` or `tc,bw=10,delay=5ms`.
 pub fn parse_link_params(spec: &str) -> Result<LinkParams> {
+    Ok(parse_link_params_directional(spec)?.0)
+}
+
+/// Parse a link-parameter specification with optional reverse-direction
+/// overrides prefixed with `rev_` or `reverse_`.
+///
+/// For example `bw=10,delay=5ms,rev_delay=25ms,rev_loss=1` shapes
+/// node_a -> node_b at 10 Mbps / 5 ms and node_b -> node_a at 10 Mbps / 25 ms
+/// with 1% loss. Reverse keys override the symmetric fields one by one.
+pub fn parse_link_params_directional(spec: &str) -> Result<(LinkParams, Option<LinkParams>)> {
     let mut params = LinkParams::default();
+    let mut reverse_updates = FileLinkParams::default();
+    let mut has_reverse = false;
     let mut saw_item = false;
     for item in spec.split(',') {
         let item = item.trim();
@@ -921,44 +1018,93 @@ pub fn parse_link_params(spec: &str) -> Result<LinkParams> {
         };
         let key = key.trim();
         let value = value.trim();
-        match key {
-            "bw" | "bandwidth" => {
-                let mbps: f64 = value
-                    .parse()
-                    .map_err(|_| Error::Topology(format!("invalid bandwidth '{value}'")))?;
-                if !mbps.is_finite() || mbps <= 0.0 {
-                    return Err(Error::Topology(
-                        "bandwidth must be a finite number greater than zero".into(),
-                    ));
+        let (is_reverse, key) = if let Some(rest) = key.strip_prefix("rev_") {
+            (true, rest)
+        } else if let Some(rest) = key.strip_prefix("reverse_") {
+            (true, rest)
+        } else {
+            (false, key)
+        };
+        if is_reverse {
+            has_reverse = true;
+            match key {
+                "bw" | "bandwidth" => {
+                    reverse_updates.bandwidth = Some(parse_bandwidth_mbps(value)?);
                 }
-                params.bandwidth_kbps = Some((mbps * 1000.0).round() as u64);
-            }
-            "delay" => params.delay = Some(parse_duration(value)?),
-            "jitter" => params.jitter = Some(parse_duration(value)?),
-            "loss" => params.loss = Some(parse_percent(value, "loss")?),
-            "corrupt" => params.corrupt = Some(parse_percent(value, "corrupt")?),
-            "reorder" => params.reorder = Some(parse_percent(value, "reorder")?),
-            "max_queue_size" | "max_queue" | "limit" => {
-                let limit: u32 = value
-                    .parse()
-                    .map_err(|_| Error::Topology(format!("invalid max_queue_size '{value}'")))?;
-                if limit == 0 {
-                    return Err(Error::Topology(
-                        "max_queue_size must be greater than zero".into(),
-                    ));
+                "delay" => reverse_updates.delay = Some(value.to_string()),
+                "jitter" => reverse_updates.jitter = Some(value.to_string()),
+                "loss" => reverse_updates.loss = Some(parse_percent(value, "loss")?),
+                "corrupt" => reverse_updates.corrupt = Some(parse_percent(value, "corrupt")?),
+                "reorder" => reverse_updates.reorder = Some(parse_percent(value, "reorder")?),
+                "max_queue_size" | "max_queue" | "limit" => {
+                    let limit: u32 = value.parse().map_err(|_| {
+                        Error::Topology(format!("invalid max_queue_size '{value}'"))
+                    })?;
+                    if limit == 0 {
+                        return Err(Error::Topology(
+                            "max_queue_size must be greater than zero".into(),
+                        ));
+                    }
+                    reverse_updates.max_queue_size = Some(limit);
                 }
-                params.max_queue_size = Some(limit);
+                other => {
+                    return Err(Error::Topology(format!(
+                        "unknown reverse link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder, max_queue_size)"
+                    )));
+                }
             }
-            other => {
-                return Err(Error::Topology(format!(
-                    "unknown link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder, max_queue_size)"
-                )));
+        } else {
+            match key {
+                "bw" | "bandwidth" => {
+                    let mbps = parse_bandwidth_mbps(value)?;
+                    params.bandwidth_kbps = Some((mbps * 1000.0).round() as u64);
+                }
+                "delay" => params.delay = Some(parse_duration(value)?),
+                "jitter" => params.jitter = Some(parse_duration(value)?),
+                "loss" => params.loss = Some(parse_percent(value, "loss")?),
+                "corrupt" => params.corrupt = Some(parse_percent(value, "corrupt")?),
+                "reorder" => params.reorder = Some(parse_percent(value, "reorder")?),
+                "max_queue_size" | "max_queue" | "limit" => {
+                    let limit: u32 = value.parse().map_err(|_| {
+                        Error::Topology(format!("invalid max_queue_size '{value}'"))
+                    })?;
+                    if limit == 0 {
+                        return Err(Error::Topology(
+                            "max_queue_size must be greater than zero".into(),
+                        ));
+                    }
+                    params.max_queue_size = Some(limit);
+                }
+                other => {
+                    return Err(Error::Topology(format!(
+                        "unknown link parameter '{other}' (use bw, delay, jitter, loss, corrupt, reorder, max_queue_size, or rev_* overrides)"
+                    )));
+                }
             }
         }
         saw_item = true;
     }
     validate_link_params(&params).map_err(Error::Topology)?;
-    Ok(params)
+    let reverse = if has_reverse {
+        let mut reverse = params.clone();
+        reverse_updates.apply_overrides(&mut reverse)?;
+        Some(reverse)
+    } else {
+        None
+    };
+    Ok((params, reverse))
+}
+
+fn parse_bandwidth_mbps(value: &str) -> Result<f64> {
+    let mbps: f64 = value
+        .parse()
+        .map_err(|_| Error::Topology(format!("invalid bandwidth '{value}'")))?;
+    if !mbps.is_finite() || mbps <= 0.0 {
+        return Err(Error::Topology(
+            "bandwidth must be a finite number greater than zero".into(),
+        ));
+    }
+    Ok(mbps)
 }
 
 fn parse_percent(value: &str, name: &str) -> Result<f64> {
@@ -1246,7 +1392,7 @@ links:
     }
 
     #[test]
-    fn parse_link_params_accepts_mininet_style_spec() {
+    fn parse_link_params_accepts_prefixed_spec() {
         let params = parse_link_params(
             "tc,bw=10,delay=5ms,jitter=1ms,loss=1,corrupt=0.1,reorder=2,max_queue_size=50",
         )
@@ -1261,6 +1407,52 @@ links:
         assert!(parse_link_params("reorder=1").is_err());
         assert!(parse_link_params("bw=0").is_err());
         assert!(parse_link_params("max_queue_size=0").is_err());
+    }
+
+    #[test]
+    fn parse_link_params_directional_overrides_reverse_fields() {
+        let (forward, reverse) =
+            parse_link_params_directional("bw=10,delay=5ms,loss=1,rev_delay=25ms,rev_bw=2")
+                .unwrap();
+        assert_eq!(forward.bandwidth_kbps, Some(10_000));
+        assert_eq!(forward.delay, Some(Duration::from_millis(5)));
+        assert_eq!(forward.loss, Some(1.0));
+        let reverse = reverse.expect("reverse parameters present");
+        assert_eq!(reverse.bandwidth_kbps, Some(2_000));
+        assert_eq!(reverse.delay, Some(Duration::from_millis(25)));
+        assert_eq!(reverse.loss, Some(1.0), "unspecified fields are inherited");
+    }
+
+    #[test]
+    fn yaml_reverse_link_overrides_symmetric_shaping() {
+        let yaml = r#"
+name: directional
+nodes:
+  - name: h1
+    ip: 10.3.0.1
+  - name: h2
+    ip: 10.3.0.2
+links:
+  - node_a: h1
+    node_b: h2
+    bw: 10
+    delay: 5ms
+    reverse:
+      bw: 2
+      delay: 25ms
+"#;
+        let topo = Topology::from_yaml_str(yaml).unwrap().build().unwrap();
+        let link = &topo.links()[0];
+        assert_eq!(link.params_for("h1").unwrap().bandwidth_kbps, Some(10_000));
+        assert_eq!(
+            link.params_for("h1").unwrap().delay,
+            Some(Duration::from_millis(5))
+        );
+        assert_eq!(link.params_for("h2").unwrap().bandwidth_kbps, Some(2_000));
+        assert_eq!(
+            link.params_for("h2").unwrap().delay,
+            Some(Duration::from_millis(25))
+        );
     }
 
     #[test]

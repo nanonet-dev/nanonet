@@ -1,6 +1,6 @@
-# Mininet compatibility matrix
+# Compatibility matrix
 
-This document tracks parity between nanonet and Mininet.
+This document tracks nanonet feature coverage.
 
 ## Topologies
 
@@ -13,7 +13,7 @@ This document tracks parity between nanonet and Mininet.
 | `tree,depth,fanout` | Supported | `--topo tree,depth,fanout` |
 | `torus,rows,cols` | Supported | `--topo torus,rows,cols` |
 | Custom Rust topologies | Supported | Use the `Topology` builder API |
-| Custom Python `Topo` subclasses | Not implemented | This project is Rust/YAML/CLI-focused |
+| Custom Python `Topo` subclasses | Not implemented | Use the Rust API or YAML topology files |
 
 ## Nodes
 
@@ -83,7 +83,5 @@ This document tracks parity between nanonet and Mininet.
 | `ovs-vsctl` subset | Supported | OVSDB-backed, no subprocess |
 | `dpctl show/dump-ports` | Supported | OVSDB-backed |
 | `source`, `sh`, `time`, `noecho`, `exit` | Supported | |
-| Python REPL (`py`, `px`) | Not implemented | Use the Rust API or YAML topologies |
-| Python API compatibility layer | Not implemented | This project is Rust/YAML/CLI-focused |
 | `miniedit` GUI | Not implemented | |
-| Wireless / mininet-wifi | Not implemented | Out of scope for this repository |
+| Wireless / radio emulation | Not implemented | Out of scope for this repository |

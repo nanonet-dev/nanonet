@@ -7,8 +7,8 @@ pub enum NodeKind {
     Switch,
 }
 
-/// A deployed veth link. Both ends are named `<node>-eth<port>` following the
-/// Mininet convention (`h1-eth0`, `s1-eth1`).
+/// A deployed veth link. Both ends are named `<node>-eth<port>`
+/// (`h1-eth0`, `s1-eth1`).
 #[derive(Clone, Debug)]
 pub struct Link {
     pub node_a: String,
@@ -19,7 +19,23 @@ pub struct Link {
     pub kind_b: NodeKind,
     pub port_a: u16,
     pub port_b: u16,
+    /// Shaping for traffic leaving `node_a` (node_a -> node_b).
     pub params: LinkParams,
+    /// Shaping for traffic leaving `node_b` (node_b -> node_a).
+    pub reverse_params: LinkParams,
+}
+
+impl Link {
+    /// Return the shaping parameters for traffic leaving `node`.
+    pub fn params_for(&self, node: &str) -> Option<&LinkParams> {
+        if node == self.node_a {
+            Some(&self.params)
+        } else if node == self.node_b {
+            Some(&self.reverse_params)
+        } else {
+            None
+        }
+    }
 }
 
 impl Link {
@@ -78,7 +94,7 @@ pub fn mac_address(node: &str, port: u16) -> [u8; 6] {
     ]
 }
 
-/// Sequential MAC address compatible with Mininet's `--mac` option.
+/// Sequential MAC addresses for the `--mac` policy.
 pub fn sequential_mac(index: u64) -> [u8; 6] {
     [0x00, 0x00, 0x00, 0x00, (index >> 8) as u8, index as u8]
 }

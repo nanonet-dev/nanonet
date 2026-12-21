@@ -5,8 +5,8 @@
 - `topology.rs` — declarative blueprint, YAML parsing, validation, IPv4/IPv6 address
   allocation, MAC/ARP/NAT/controller options. The builder accumulates errors and
   returns them from `build()`, which is idempotent.
-- `topology/templates.rs` — Mininet-style templates (`single`, `reversed`, `linear`,
-  `tree`, `torus`) parsed from compact specifications.
+- `topology/templates.rs` — compact topology templates (`single`, `reversed`, `linear`,
+  `tree`, `torus`).
 - `config.rs` — host/switch/link/controller configuration types and controller spec
   parsing (`standalone`, `none`, remote target, spawned process).
 - `runtime/namespace.rs` — persistent network namespaces in `/run/netns`; teardown
@@ -36,7 +36,7 @@
   bridges, OVS bridges, NAT cleanup data and process start time.
 - `runtime/exec.rs` — `pre_exec` `setns` argv execution for `nanonet exec`.
 - `nanonet-cli` — `clap` commands, signal handling, `ovs-vsctl`/`dpctl` subset,
-  monitoring commands and the Mininet-style REPL.
+  monitoring commands and the interactive shell.
 
 ## Deploy lifecycle
 

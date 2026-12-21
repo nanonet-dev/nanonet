@@ -147,6 +147,113 @@ fn nat_gateway_routes_to_root_and_restores_forwarding() {
     let _ = fs::remove_dir_all(root);
 }
 
+fn two_host_link(name: &str, params: LinkParams, reverse: Option<LinkParams>) -> Topology {
+    let topology = Topology::new()
+        .with_name(name)
+        .with_ipbase("10.57.0.0/24")
+        .add_host("a1", "10.57.0.1", 24)
+        .add_host("a2", "10.57.0.2", 24);
+    let topology = match reverse {
+        Some(reverse) => topology.connect_directional("a1", "a2", params, reverse),
+        None => topology.connect_with_params("a1", "a2", params),
+    };
+    topology.build().unwrap()
+}
+
+#[test]
+#[ignore]
+fn symmetric_delay_is_one_way_per_direction() {
+    use std::time::Duration;
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let params = LinkParams {
+        delay: Some(Duration::from_millis(15)),
+        ..LinkParams::default()
+    };
+    let runtime = Runtime::deploy(two_host_link("delay-symmetry", params, None)).unwrap();
+    let stats = runtime.ping_stats("a1", "a2", 4, 1).unwrap();
+    assert!(stats.success(), "{stats:?}");
+    let avg = stats.rtt_avg_ms.expect("ping reports RTT");
+    // One 15 ms qdisc in each direction => roughly 30 ms round trip.
+    assert!(
+        (24.0..90.0).contains(&avg),
+        "expected ~30 ms RTT for 15 ms per-direction delay, got {avg} ms"
+    );
+    drop(runtime);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
+fn asymmetric_delay_sums_both_directions() {
+    use std::time::Duration;
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let forward = LinkParams {
+        delay: Some(Duration::from_millis(5)),
+        ..LinkParams::default()
+    };
+    let reverse = LinkParams {
+        delay: Some(Duration::from_millis(35)),
+        ..LinkParams::default()
+    };
+    let runtime =
+        Runtime::deploy(two_host_link("delay-asymmetry", forward, Some(reverse))).unwrap();
+    let stats = runtime.ping_stats("a1", "a2", 4, 1).unwrap();
+    assert!(stats.success(), "{stats:?}");
+    let avg = stats.rtt_avg_ms.expect("ping reports RTT");
+    // 5 ms forward + 35 ms reverse => roughly 40 ms round trip.
+    assert!(
+        (32.0..120.0).contains(&avg),
+        "expected ~40 ms RTT for asymmetric 5/35 ms delay, got {avg} ms"
+    );
+    drop(runtime);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
+fn bandwidth_shaping_is_within_tolerance() {
+    if std::process::Command::new("iperf")
+        .arg("--version")
+        .output()
+        .map(|o| !o.status.success())
+        .unwrap_or(true)
+        && std::process::Command::new("iperf3")
+            .arg("--version")
+            .output()
+            .map(|o| !o.status.success())
+            .unwrap_or(true)
+    {
+        eprintln!("skipping: iperf/iperf3 unavailable");
+        return;
+    }
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let params = LinkParams {
+        bandwidth_kbps: Some(20_000),
+        ..LinkParams::default()
+    };
+    let runtime = Runtime::deploy(two_host_link("bandwidth", params, None)).unwrap();
+    let result = runtime.iperf_pair("a1", "a2", 2).unwrap();
+    let mbps = result.mbps.expect("iperf reports throughput");
+    assert!(
+        (5.0..32.0).contains(&mbps),
+        "expected ~20 Mbits/sec with 20 Mbps shaping, got {mbps}"
+    );
+    drop(runtime);
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 #[ignore]
 fn link_shaping_can_be_cleared() {

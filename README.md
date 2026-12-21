@@ -16,14 +16,14 @@
 
 > **⚠️ Beta Notice:** This project is in early beta. Features are incomplete, APIs are unstable, and breaking changes will occur. Not recommended for production use.
 
-**nanonet** is inspired by [Mininet](https://github.com/mininet/mininet)'s approach to network emulation, bringing the same paradigm to a modern Rust-native implementation. Unlike traditional tools that rely on spawning external shell commands for setup, **nanonet** interacts directly with the Linux kernel via native system calls (`nix`), rtnetlink sockets, and the OVSDB JSON-RPC protocol.
+**nanonet** is a lightweight, native network emulator. Unlike tools that rely on spawning external shell commands for setup, **nanonet** interacts directly with the Linux kernel via system calls (`nix`), rtnetlink sockets, and the OVSDB JSON-RPC protocol.
 
 ## Two ways to use nanonet
 
 | Layer | Published as | What it is | Use it when |
 |---|---|---|---|
 | `nanonet-core` | **`nanonet`** | Rust library: namespaces, veth, bridges, OVSDB, controllers, netlink, traffic control, NAT | You want to define and control a topology from Rust code |
-| `nanonet-cli` | **`nanonet-cli`** | CLI entry point installing the `nanonet` binary | You want a YAML topology or built-in template plus an interactive Mininet-style shell |
+| `nanonet-cli` | **`nanonet-cli`** | CLI entry point installing the `nanonet` binary | You want a YAML topology or built-in template plus an interactive shell |
 
 ```bash
 # CLI: installs the `nanonet` executable
@@ -232,8 +232,12 @@ Link fields:
 | `corrupt` | No | Packet corruption percentage |
 | `reorder` | No | Packet reordering percentage; requires `delay` |
 | `max_queue_size` | No | netem queue limit in packets (default `1000`) |
+| `reverse` | No | Optional map of `bw`, `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `max_queue_size` overriding the `node_b -> node_a` direction |
 
-Traffic-control parameters are applied to **both endpoints** of the link.
+A qdisc on an endpoint shapes traffic leaving that endpoint. `node_a -> node_b`
+uses the top-level fields and `node_b -> node_a` uses `reverse` fields (or the
+same values when `reverse` is omitted). Delay and jitter are one-way per
+direction, so a symmetric `delay: 5ms` link yields roughly 10 ms RTT.
 
 ### CLI reference
 
@@ -252,7 +256,7 @@ nanonet clean [--force]                Remove resources left by a crash
 | `--topo <spec>` | Build a template instead of a YAML file: `single,n`, `reversed,n`, `linear,k[,n]`, `tree,depth,fanout`, `torus,rows,cols` |
 | `--switch lxbr\|ovs` | Switch backend (`linuxbridge` default, `openvswitch`) |
 | `--controller <spec>` | `none`, `default`/`standalone`, `remote,ip=...,port=...`, `cmd=...` |
-| `--mac` | Sequential MAC addresses (Mininet `--mac` style) |
+| `--mac` | Sequential MAC addresses |
 | `--arp` | Static ARP/NDP entries for all host pairs |
 | `--nat` | Add a NAT gateway node `nat0` connected to the first switch |
 | `--ipbase <CIDR>` | Override the IPv4 allocation range |
@@ -281,7 +285,7 @@ nanonet clean [--force]                Remove resources left by a crash
 | `iperf <h1> <h2> [secs]` | TCP throughput test |
 | `iperfudp <h1> <h2> [secs]` | UDP throughput test |
 | `link <n1> <n2> up\|down` | Enable or disable a link |
-| `link <n1> <n2> bw=10,delay=5ms,loss=1` | Replace link shaping |
+| `link <n1> <n2> bw=10,delay=5ms,loss=1` | Replace link shaping (supports `rev_*` overrides for asymmetry) |
 | `link <n1> <n2> clear` | Remove link shaping |
 | `<host> <command...>` | Run a command inside a host namespace |
 | `sendCmd <host> <command...>` | Start a command in the background |
@@ -499,7 +503,7 @@ the root namespace that have return routes.
 
 ## Compatibility and current limitations
 
-See [`docs/mininet_compat.md`](docs/mininet_compat.md) for the detailed feature
+See [`docs/compatibility.md`](docs/compatibility.md) for the detailed feature
 matrix. Highlights:
 
 - Linux bridges and Open vSwitch (via native OVSDB) are supported; OVS VLAN/tag/trunk
@@ -509,11 +513,12 @@ matrix. Highlights:
 - IPv4 and IPv6 automatic addressing are supported; IPv6 gateway/NAT masquerade is
   limited to explicit configuration.
 - No persistent per-host shell (`cd`/variables do not survive between host commands).
-- No CPU cgroups (`CPULimitedHost`), `privateDirs`, `miniedit` GUI, or wireless
-  (mininet-wifi) support.
+- No CPU cgroups, `privateDirs`, GUI topology editor, or wireless/radio support.
 - Routers/default routes can be configured per host via `gateway`; dynamic routing
   protocols are not built in.
-- Bandwidth shaping uses netem rate rather than TBF/HTB classes.
+- Bandwidth shaping and per-direction/asymmetric link parameters are supported.
+  See [`docs/measurement.md`](docs/measurement.md) for shaping semantics and
+  measurement tests.
 
 ---
 

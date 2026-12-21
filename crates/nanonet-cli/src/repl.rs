@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
 use nanonet::runtime::{Runtime, ovs};
-use nanonet::topology::parse_link_params;
+use nanonet::topology::parse_link_params_directional;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 
@@ -257,9 +257,14 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                     parts[0], parts[1], count
                 );
             } else {
-                let params =
-                    parse_link_params(&argument).map_err(|e| Error::Command(e.to_string()))?;
-                let count = runtime.set_link_params(parts[0], parts[1], &params)?;
+                let (params, reverse) = parse_link_params_directional(&argument)
+                    .map_err(|e| Error::Command(e.to_string()))?;
+                let count = match &reverse {
+                    Some(reverse) => {
+                        runtime.set_link_params_directional(parts[0], parts[1], &params, reverse)?
+                    }
+                    None => runtime.set_link_params(parts[0], parts[1], &params)?,
+                };
                 println!(
                     "*** link {} <-> {} reconfigured ({} link(s))",
                     parts[0], parts[1], count
@@ -548,6 +553,8 @@ fn print_help() {
     println!("  link <n1> <n2> up|down    enable or disable a link");
     println!("  link <n1> <n2> bw=10,delay=5ms,loss=1");
     println!("                            replace link traffic shaping");
+    println!("  link <n1> <n2> delay=5ms,rev_delay=20ms");
+    println!("                            asymmetric shaping per direction");
     println!("  link <n1> <n2> clear      remove link traffic shaping");
     println!("  xterm [host...]           open terminal windows inside hosts");
     println!("  gterm [host...]           open graphical terminal windows inside hosts");

@@ -19,7 +19,7 @@ mod switch;
 mod tc;
 
 pub use controller::ControllerProcess;
-pub use host::{Host, Interface};
+pub use host::{Host, Interface, PingStats};
 pub use link::{Link, NodeKind};
 pub use namespace::Namespace;
 pub use nat::NatGateway;
@@ -190,8 +190,16 @@ impl Runtime {
                 port: port_b,
                 index: index_b,
             };
-            self.configure_link_endpoint(&endpoint_a, config.params(), &root, &mut next_mac)?;
-            self.configure_link_endpoint(&endpoint_b, config.params(), &root, &mut next_mac)?;
+            let params_a = config
+                .params_for(config.node_a())
+                .cloned()
+                .unwrap_or_default();
+            let params_b = config
+                .params_for(config.node_b())
+                .cloned()
+                .unwrap_or_default();
+            self.configure_link_endpoint(&endpoint_a, &params_a, &root, &mut next_mac)?;
+            self.configure_link_endpoint(&endpoint_b, &params_b, &root, &mut next_mac)?;
 
             self.links.push(Link {
                 node_a: config.node_a().to_string(),
@@ -202,7 +210,8 @@ impl Runtime {
                 kind_b,
                 port_a,
                 port_b,
-                params: config.params().clone(),
+                params: params_a,
+                reverse_params: params_b,
             });
         }
 
@@ -403,6 +412,38 @@ impl Runtime {
         source_host.ping(ip, timeout_secs)
     }
 
+    /// Measure ICMP loss and latency between two hosts.
+    pub fn ping_stats(
+        &self,
+        source: &str,
+        target: &str,
+        count: u32,
+        timeout_secs: u32,
+    ) -> Result<PingStats> {
+        if source == target {
+            return Ok(PingStats {
+                sent: count,
+                received: count,
+                loss_percent: 0.0,
+                rtt_min_ms: Some(0.0),
+                rtt_avg_ms: Some(0.0),
+                rtt_max_ms: Some(0.0),
+                rtt_mdev_ms: Some(0.0),
+            });
+        }
+        let source_host = self
+            .host(source)
+            .ok_or_else(|| Error::Config(format!("unknown host '{source}'")))?;
+        let target_host = self
+            .host(target)
+            .ok_or_else(|| Error::Config(format!("unknown host '{target}'")))?;
+        let ip = target_host
+            .ip()
+            .or_else(|| target_host.ipv6())
+            .ok_or_else(|| Error::Config(format!("host '{target}' has no IP address")))?;
+        source_host.ping_stats(ip, count.max(1), timeout_secs.max(1))
+    }
+
     pub fn ping_all(&self, timeout_secs: u32) -> PingSummary {
         let mut summary = PingSummary::default();
         for (i, source) in self.hosts.iter().enumerate() {
@@ -564,28 +605,49 @@ impl Runtime {
     }
 
     /// Replace the traffic-control parameters on every link between two
-    /// nodes. The operation is applied to both link endpoints. Passing empty
-    /// parameters removes existing shaping from the link.
+    /// nodes with symmetric shaping. Passing empty parameters removes existing
+    /// shaping from the link.
     pub fn set_link_params(
         &self,
         node_a: &str,
         node_b: &str,
         params: &LinkParams,
     ) -> Result<usize> {
-        crate::topology::validate_link_params(params).map_err(Error::Config)?;
+        self.set_link_params_directional(node_a, node_b, params, params)
+    }
+
+    /// Replace the traffic-control parameters on every link between two nodes
+    /// with separate per-direction shaping.
+    ///
+    /// `a_to_b` shapes traffic leaving `node_a`; `b_to_a` shapes traffic
+    /// leaving `node_b`, independent of the stored link orientation.
+    pub fn set_link_params_directional(
+        &self,
+        node_a: &str,
+        node_b: &str,
+        a_to_b: &LinkParams,
+        b_to_a: &LinkParams,
+    ) -> Result<usize> {
+        crate::topology::validate_link_params(a_to_b).map_err(Error::Config)?;
+        crate::topology::validate_link_params(b_to_a).map_err(Error::Config)?;
 
         let root = Netlink::root()?;
         let mut affected = 0;
 
         for link in &self.links {
-            let matches = (link.node_a == node_a && link.node_b == node_b)
-                || (link.node_a == node_b && link.node_b == node_a);
-            if !matches {
+            let forward = link.node_a == node_a && link.node_b == node_b;
+            let reversed = link.node_a == node_b && link.node_b == node_a;
+            if !forward && !reversed {
                 continue;
             }
-            for (node, iface, kind) in [
-                (&link.node_a, &link.iface_a, link.kind_a),
-                (&link.node_b, &link.iface_b, link.kind_b),
+            let (params_a, params_b) = if forward {
+                (a_to_b, b_to_a)
+            } else {
+                (b_to_a, a_to_b)
+            };
+            for (node, iface, kind, params) in [
+                (&link.node_a, &link.iface_a, link.kind_a, params_a),
+                (&link.node_b, &link.iface_b, link.kind_b, params_b),
             ] {
                 match kind {
                     NodeKind::Host => {
