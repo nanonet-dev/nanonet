@@ -340,11 +340,11 @@ mod tests {
     #[test]
     fn checksum_matches_basename_and_star_prefix() {
         let contents = "\
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dist/nanonet-v0.1.3-x86_64-unknown-linux-gnu.tar.gz
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dist/nanonet-v0.1.4-x86_64-unknown-linux-gnu.tar.gz
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *other.tar.gz
 ";
         assert_eq!(
-            checksum_for_asset(contents, "nanonet-v0.1.3-x86_64-unknown-linux-gnu.tar.gz"),
+            checksum_for_asset(contents, "nanonet-v0.1.4-x86_64-unknown-linux-gnu.tar.gz"),
             Some("a".repeat(64))
         );
         assert_eq!(
@@ -356,8 +356,8 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *other.tar.gz
 
     #[test]
     fn normalizes_release_tags() {
-        assert_eq!(normalize_tag("0.1.3").unwrap(), "v0.1.3");
-        assert_eq!(normalize_tag(" v0.1.3 ").unwrap(), "v0.1.3");
+        assert_eq!(normalize_tag("0.1.4").unwrap(), "v0.1.4");
+        assert_eq!(normalize_tag(" v0.1.4 ").unwrap(), "v0.1.4");
         assert!(normalize_tag("").is_err());
         assert!(normalize_tag("v../../bad").is_err());
     }

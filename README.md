@@ -62,7 +62,7 @@ curl -fsSL https://nanonet.dev/install.sh | sh
 Installs a prebuilt Linux release binary to `/usr/local/bin`, asking for your
 `sudo` password if needed, so that `sudo nanonet` works. Without `sudo` access
 it falls back to `~/.local/bin`. Set `NANONET_INSTALL_DIR` to choose another directory,
-or `NANONET_VERSION=v0.1.3` to pin a release.
+or `NANONET_VERSION=v0.1.4` to pin a release.
 
 ### Cargo
 

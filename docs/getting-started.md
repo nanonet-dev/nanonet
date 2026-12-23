@@ -16,7 +16,7 @@ The installer supports Linux release binaries, verifies `SHA256SUMS`, and
 installs to `/usr/local/bin`, asking for your `sudo` password if needed. Without
 `sudo` access it falls back to `~/.local/bin`.
 Override the destination with `NANONET_INSTALL_DIR` or pin a release with
-`NANONET_VERSION=v0.1.3`.
+`NANONET_VERSION=v0.1.4`.
 
 Or install the CLI with Cargo (it installs the `nanonet` binary):
 

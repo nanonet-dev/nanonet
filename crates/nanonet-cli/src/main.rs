@@ -66,7 +66,7 @@ enum Command {
     Doctor,
     /// Download and install the latest nanonet release, replacing this binary.
     Upgrade {
-        /// Release tag to install instead of the latest release (e.g. v0.1.3).
+        /// Release tag to install instead of the latest release (e.g. v0.1.4).
         #[arg(long)]
         version: Option<String>,
         /// Reinstall even when the requested version is already installed.
