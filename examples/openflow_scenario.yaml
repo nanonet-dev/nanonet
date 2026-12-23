@@ -1,0 +1,39 @@
+# Program an Open vSwitch switch with OpenFlow flows during an experiment:
+#   sudo nanonet run examples/openvswitch.yaml --scenario examples/openflow_scenario.yaml
+# Requires Open vSwitch, including the ovs-ofctl tool.
+#
+# Port numbers follow the interface names: s1-eth1 (h1) is 1, s1-eth2 (h2) is 2.
+
+name: openflow
+# Leaves time after the last step for traffic to settle before the checks.
+duration: 2s
+
+steps:
+  # Replace the default learning switch with explicit forwarding.
+  - at: 0ms
+    action: del_flows
+    switch: s1
+  - at: 0ms
+    action: add_flow
+    switch: s1
+    flow: priority=10,in_port=1,actions=output:2
+  - at: 0ms
+    action: add_flow
+    switch: s1
+    flow: priority=10,in_port=2,actions=output:1
+
+  # Block traffic from h1 for half a second. The cookie tags the flow, so it can
+  # be deleted without touching the forwarding flow for the same port.
+  - at: 500ms
+    action: add_flow
+    switch: s1
+    flow: cookie=1,priority=100,in_port=1,actions=drop
+  - at: 1s
+    action: del_flows
+    switch: s1
+    match: cookie=1/-1
+
+checks:
+  - type: ping
+    source: h1
+    target: h2

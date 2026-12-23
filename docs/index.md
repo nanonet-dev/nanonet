@@ -49,6 +49,7 @@ Complete runnable files live in [`../examples`](../examples):
 | [`nat.yaml`](../examples/nat.yaml) | NAT gateway connected to the first switch |
 | [`router_ovs_vlan.yaml`](../examples/router_ovs_vlan.yaml) | Router forwarding and OVS VLAN tag/trunks |
 | [`scenario.yaml`](../examples/scenario.yaml) | Timed scenario with checks and packet capture |
+| [`openflow_scenario.yaml`](../examples/openflow_scenario.yaml) | Scenario that adds and deletes OpenFlow flows |
 
 The JSON Schema for topology files is at
 [`../schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json).

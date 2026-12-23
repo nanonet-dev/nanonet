@@ -39,7 +39,7 @@ This document tracks nanonet feature coverage.
 | Controllers (standalone/none/remote) | Supported | Fail mode standalone/secure |
 | Stable datapath IDs | Supported | From the switch name or YAML `dpid` |
 | Spawned external controller process | Supported | Readiness probe + teardown |
-| OpenFlow flow control | Supported | `dpctl` and `ovs-ofctl` in the shell, `Switch` methods in Rust; requires `ovs-ofctl` |
+| OpenFlow flow control | Supported | `dpctl` and `ovs-ofctl` in the shell, scenario steps, `Switch` methods in Rust; requires `ovs-ofctl` |
 | Stable OpenFlow port numbers | Supported | `<switch>-eth<n>` is port `n` |
 
 ## Links and traffic control

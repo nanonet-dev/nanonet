@@ -237,6 +237,7 @@ YAML topologies and scenarios are in [`examples/`](examples):
 - [`nat.yaml`](examples/nat.yaml) — NAT gateway
 - [`router_ovs_vlan.yaml`](examples/router_ovs_vlan.yaml) — router forwarding and OVS VLANs
 - [`scenario.yaml`](examples/scenario.yaml) — timed scenario with checks and capture
+- [`openflow_scenario.yaml`](examples/openflow_scenario.yaml) — scenario that adds and deletes OpenFlow flows
 
 A starting point for Rust code is
 [`crates/nanonet-core/examples/example1.rs`](crates/nanonet-core/examples/example1.rs).

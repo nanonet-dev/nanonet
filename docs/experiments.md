@@ -25,11 +25,13 @@ Step fields:
 | Field | Description |
 |---|---|
 | `at` | Offset from scenario start (`500ms`, `2s`, `1.5s`) |
-| `action` | `link_down`, `link_up`, `link_params`, `link_clear`, `exec`, `capture` |
+| `action` | `link_down`, `link_up`, `link_params`, `link_clear`, `exec`, `capture`, `add_flow`, `del_flows` |
 | `a`, `b` | Link endpoints for link actions |
 | `params` | Link parameter spec for `link_params`, including `rev_*` overrides |
 | `host`, `command` | Host and shell command for `exec` |
 | `host`, `interface`, `output` | Packet capture settings for `capture` (uses `tcpdump`) |
+| `switch`, `flow` | Open vSwitch switch and flow for `add_flow`, in `ovs-ofctl` syntax |
+| `switch`, `match` | Switch and flows to delete for `del_flows`; without `match`, all of them |
 
 Check types:
 
@@ -43,6 +45,31 @@ Check types:
 Steps are applied at their timestamps while the scenario runner waits. Capture
 processes started by `capture` are killed at the end of the run. Checks run in
 order and a failing check makes `nanonet run` exit non-zero.
+
+### OpenFlow steps
+
+```yaml
+duration: 2s
+steps:
+  - at: 500ms
+    action: add_flow
+    switch: s1
+    flow: cookie=1,priority=100,in_port=1,actions=drop
+  - at: 1s
+    action: del_flows
+    switch: s1
+    match: cookie=1/-1
+```
+
+- Flow steps need the `ovs-ofctl` tool. See [OpenFlow flows](cli.md#openflow-flows)
+  for port numbers and the default flow.
+- `match` ignores priorities: `in_port=1` deletes every flow for that port. Tag
+  flows with a `cookie` to delete them selectively.
+- Checks start right after the last step. OVS can take a moment to apply flow
+  changes to recent traffic, so set `duration` a little later than the last step.
+
+See [`openflow_scenario.yaml`](../examples/openflow_scenario.yaml) for a
+complete example.
 
 `nanonet run` is non-interactive; use `nanonet up` when you want the
 interactive shell. Inside the shell, `scenario <file>`, `stats`, `metadata`

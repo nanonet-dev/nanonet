@@ -52,6 +52,15 @@ pub struct ScenarioStep {
     /// Output pcap path for `capture`.
     #[serde(default)]
     pub output: Option<String>,
+    /// Open vSwitch switch for `add_flow` or `del_flows`.
+    #[serde(default)]
+    pub switch: Option<String>,
+    /// Flow for `add_flow`, in `ovs-ofctl` syntax.
+    #[serde(default)]
+    pub flow: Option<String>,
+    /// Which flows `del_flows` deletes; all of them if absent.
+    #[serde(default, rename = "match")]
+    pub matching: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -63,6 +72,8 @@ pub enum ScenarioAction {
     LinkClear,
     Exec,
     Capture,
+    AddFlow,
+    DelFlows,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -182,6 +193,19 @@ impl Scenario {
                     require(step.host.is_some(), index, "requires host")?;
                     require(step.interface.is_some(), index, "requires interface")?;
                     require(step.output.is_some(), index, "requires output")?;
+                }
+                ScenarioAction::AddFlow => {
+                    require(step.switch.is_some(), index, "requires switch")?;
+                    require(step.flow.is_some(), index, "requires flow")?;
+                }
+                ScenarioAction::DelFlows => {
+                    require(step.switch.is_some(), index, "requires switch")?;
+                    // Ignoring it would delete every flow.
+                    require(
+                        step.flow.is_none(),
+                        index,
+                        "del_flows takes match, not flow",
+                    )?;
                 }
             }
         }
@@ -321,6 +345,24 @@ pub fn run_scenario(
                     host.spawn_program("tcpdump", &["-U", "-i", interface, "-w", output])?;
                 captures.push(child);
                 tracing::info!("t={at:?} capture {host_name}:{interface} -> {output}");
+            }
+            ScenarioAction::AddFlow | ScenarioAction::DelFlows => {
+                let name = step.switch.as_deref().unwrap_or_default();
+                let switch = runtime
+                    .switch(name)
+                    .ok_or_else(|| Error::Command(format!("unknown switch '{name}'")))?;
+                if step.action == ScenarioAction::AddFlow {
+                    let flow = step.flow.as_deref().unwrap_or_default();
+                    switch.add_flow(flow)?;
+                    tracing::info!("t={at:?} add flow {name}: {flow}");
+                } else {
+                    let matching = step.matching.as_deref();
+                    switch.del_flows(matching)?;
+                    tracing::info!(
+                        "t={at:?} delete flows {name}: {}",
+                        matching.unwrap_or("all")
+                    );
+                }
             }
         }
     }
@@ -516,6 +558,33 @@ steps:
 "#;
         let error = Scenario::from_yaml_str(yaml).unwrap_err().to_string();
         assert!(error.contains("non-decreasing"), "{error}");
+    }
+
+    #[test]
+    fn parses_and_validates_flow_steps() {
+        let step = |fields: &str| {
+            Scenario::from_yaml_str(&format!("steps:\n  - {{at: 0ms, {fields}}}\n"))
+                .map(|scenario| scenario.steps[0].clone())
+                .map_err(|error| error.to_string())
+        };
+        let add = step("action: add_flow, switch: s1, flow: 'in_port=1,actions=drop'").unwrap();
+        assert_eq!(add.flow.as_deref(), Some("in_port=1,actions=drop"));
+        let delete = step("action: del_flows, switch: s1, match: in_port=1").unwrap();
+        assert_eq!(delete.matching.as_deref(), Some("in_port=1"));
+        assert!(step("action: del_flows, switch: s1").is_ok());
+
+        for (fields, expected) in [
+            ("action: add_flow, flow: actions=drop", "requires switch"),
+            ("action: add_flow, switch: s1", "requires flow"),
+            ("action: del_flows", "requires switch"),
+            (
+                "action: del_flows, switch: s1, flow: in_port=1",
+                "takes match",
+            ),
+        ] {
+            let error = step(fields).unwrap_err();
+            assert!(error.contains(expected), "{fields}: {error}");
+        }
     }
 
     #[test]

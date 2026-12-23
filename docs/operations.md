@@ -42,7 +42,7 @@ nodes:
     cpu: 0.5    # half of one CPU
 ```
 
-- The unit is CPUs, not a fraction of the whole machine as in Mininet.
+- The unit is CPUs, not a fraction of the whole machine.
 - Limits also apply to commands started with `nanonet exec`.
 - The limit is a quota per 100 ms. A host that uses it up pauses until the next
   period, which shows up as latency spikes of up to about 100 ms.

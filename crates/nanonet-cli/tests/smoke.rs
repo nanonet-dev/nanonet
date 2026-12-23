@@ -276,6 +276,23 @@ exit
 "#,
     )
     .unwrap();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for (name, steps) in [
+        ("blocked", "{at: 0ms, action: del_flows, switch: s1}"),
+        (
+            "bad-flow",
+            "{at: 0ms, action: add_flow, switch: s1, flow: bogus}",
+        ),
+        ("bad-switch", "{at: 0ms, action: del_flows, switch: s9}"),
+    ] {
+        fs::write(
+            dir.join(format!("{name}.yaml")),
+            format!(
+                "duration: 1s\nsteps:\n  - {steps}\nchecks:\n  - {{type: ping, source: h1, target: h2}}\n"
+            ),
+        )
+        .unwrap();
+    }
     let script = format!(
         r#"
 set -e
@@ -295,6 +312,11 @@ export NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="
 # Static ARP keeps retries left over from the first ping out of the test. OVS may
 # apply new flows to recent traffic with a short delay, so the second one retries.
 "{bin}" up --topo single,2 --switch ovs --arp <"{flows}" 2>&1 | sed 's/^/flows: /'
+"{bin}" run "{examples}/openvswitch.yaml" --scenario "{examples}/openflow_scenario.yaml" | sed 's/^/example: /'
+for name in blocked bad-flow bad-switch; do
+  if "{bin}" run "{examples}/openvswitch.yaml" --scenario "{dir}/$name.yaml" >"{dir}/$name.log" 2>&1; then exit 1; fi
+  sed "s/^/$name: /" "{dir}/$name.log"
+done
 # Ports added while vswitchd is stalled must still get their own numbers.
 kill -STOP $(cat "{ovs}/vswitchd.pid")
 (sleep 1; kill -CONT $(cat "{ovs}/vswitchd.pid")) &
@@ -308,6 +330,8 @@ printf 'ovs-ofctl --names show s1\nexit\n' | "{bin}" up --topo single,8 --switch
         run = run.display(),
         vlan = vlan_yaml.display(),
         flows = flow_commands.display(),
+        examples = examples.display(),
+        dir = dir.display(),
         bin = bin(),
     );
     let output = Command::new("unshare")
@@ -338,6 +362,15 @@ printf 'ovs-ofctl --names show s1\nexit\n' | "{bin}" up --topo single,8 --switch
     assert!(after.contains("in_port=2 "), "{flows}");
     assert!(after.contains("unknown switch 's9'"), "{flows}");
     assert!(after.contains("must specify an action"), "{flows}");
+    let has_line = |prefix: &str, text: &str| {
+        stdout
+            .lines()
+            .any(|line| line.starts_with(prefix) && line.contains(text))
+    };
+    assert!(has_line("example: ", "PASS: check 1: ping"), "{stdout}");
+    assert!(has_line("blocked: ", "FAIL: check 1: ping"), "{stdout}");
+    assert!(has_line("bad-flow: ", "must specify an action"), "{stdout}");
+    assert!(has_line("bad-switch: ", "unknown switch 's9'"), "{stdout}");
     for port in 1..=8 {
         let entry = stdout.lines().any(|line| {
             line.starts_with(&format!("stalled:  {port}("))
