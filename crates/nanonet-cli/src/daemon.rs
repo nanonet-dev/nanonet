@@ -1,14 +1,21 @@
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use nanonet::error::Error;
 use nanonet::experiment::{Scenario, run_scenario};
-use nanonet::runtime::Runtime;
+use nanonet::runtime::{Runtime, state};
 use nanonet::topology::{Topology, parse_link_params_directional};
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+const SOCKET_NAME: &str = "nanonet.sock";
+const MIN_TOKEN_LENGTH: usize = 16;
 
 struct Request {
     method: String,
@@ -34,24 +41,188 @@ impl Response {
     }
 }
 
-pub fn serve(listen: &str, shutdown: &AtomicBool) -> nanonet::Result<()> {
-    let listener = TcpListener::bind(listen)?;
-    let address = listener.local_addr()?;
-    listener.set_nonblocking(true)?;
-    println!("*** nanonet daemon listening on http://{address}");
+/// Bidirectional connection from either kind of listener.
+trait Stream: Read + Write {}
+impl<T: Read + Write> Stream for T {}
+
+enum Listener {
+    Unix {
+        listener: UnixListener,
+        path: PathBuf,
+    },
+    Tcp {
+        listener: TcpListener,
+        token: String,
+    },
+}
+
+impl Listener {
+    /// The API runs commands as the daemon's user, so every listener restricts
+    /// who can use it: file permissions for Unix sockets, a token for TCP.
+    fn bind(listen: Option<&str>, token_file: Option<&Path>) -> nanonet::Result<Self> {
+        let address = match listen {
+            None => return Self::bind_unix(state::run_dir().join(SOCKET_NAME), token_file),
+            Some(listen) => match listen.strip_prefix("unix:") {
+                Some(path) => return Self::bind_unix(path.into(), token_file),
+                None => listen,
+            },
+        };
+        let token_file = token_file.ok_or_else(|| {
+            Error::Config(
+                "listening on TCP requires --token-file, because the API runs commands on this \
+                 machine; leave out --listen to use a private Unix socket instead"
+                    .into(),
+            )
+        })?;
+        let token = read_token(token_file)?;
+        let listener = TcpListener::bind(address)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self::Tcp { listener, token })
+    }
+
+    fn bind_unix(path: PathBuf, token_file: Option<&Path>) -> nanonet::Result<Self> {
+        if token_file.is_some() {
+            return Err(Error::Config(
+                "--token-file only applies to TCP; access to a Unix socket is controlled by its \
+                 file permissions"
+                    .into(),
+            ));
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let is_socket =
+            std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_socket());
+        if is_socket {
+            match UnixStream::connect(&path) {
+                Ok(_) => {
+                    return Err(Error::Config(format!(
+                        "another daemon is already listening on {}",
+                        path.display()
+                    )));
+                }
+                // Left behind by a daemon that was killed.
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
+                    std::fs::remove_file(&path)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        // Set the mode through the umask: with a later chmod, other users could
+        // connect in between. No other threads are running yet.
+        let previous = unsafe { libc::umask(0o177) };
+        let bound = UnixListener::bind(&path);
+        unsafe { libc::umask(previous) };
+        let listener = bound.map_err(|error| {
+            Error::Config(format!("cannot listen on {}: {error}", path.display()))
+        })?;
+        listener.set_nonblocking(true)?;
+        Ok(Self::Unix { listener, path })
+    }
+
+    fn address(&self) -> nanonet::Result<String> {
+        Ok(match self {
+            Self::Unix { path, .. } => format!("unix:{}", path.display()),
+            Self::Tcp { listener, .. } => format!("http://{}", listener.local_addr()?),
+        })
+    }
+
+    fn accept(&self) -> std::io::Result<Box<dyn Stream>> {
+        Ok(match self {
+            Self::Unix { listener, .. } => {
+                let (stream, _) = listener.accept()?;
+                stream.set_read_timeout(Some(READ_TIMEOUT))?;
+                Box::new(stream)
+            }
+            Self::Tcp { listener, .. } => {
+                let (stream, _) = listener.accept()?;
+                stream.set_read_timeout(Some(READ_TIMEOUT))?;
+                Box::new(stream)
+            }
+        })
+    }
+
+    fn authorizes(&self, request: &Request) -> bool {
+        let Self::Tcp { token, .. } = self else {
+            return true;
+        };
+        request
+            .headers
+            .get("authorization")
+            .and_then(|value| value.split_once(' '))
+            .is_some_and(|(scheme, given)| {
+                scheme.eq_ignore_ascii_case("bearer") && same_token(given.trim(), token)
+            })
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Self::Unix { path, .. } = self {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn read_token(path: &Path) -> nanonet::Result<String> {
+    let error =
+        |message: String| Error::Config(format!("token file {}: {message}", path.display()));
+    let mode = std::fs::metadata(path)
+        .map_err(|e| error(e.to_string()))?
+        .permissions()
+        .mode();
+    if mode & 0o007 != 0 {
+        return Err(error(
+            "accessible by every user; restrict it with chmod 600".into(),
+        ));
+    }
+    let contents = std::fs::read_to_string(path).map_err(|e| error(e.to_string()))?;
+    let token = contents.trim();
+    if token.len() < MIN_TOKEN_LENGTH || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(error(format!(
+            "expected one token of at least {MIN_TOKEN_LENGTH} printable ASCII characters \
+             without spaces, e.g. from `openssl rand -hex 32`"
+        )));
+    }
+    Ok(token.to_string())
+}
+
+/// Compare without stopping at the first difference, which timing could reveal.
+fn same_token(given: &str, expected: &str) -> bool {
+    given.len() == expected.len()
+        && given
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0, |difference, (a, b)| difference | (a ^ b))
+            == 0
+}
+
+pub fn serve(
+    listen: Option<&str>,
+    token_file: Option<&Path>,
+    shutdown: &AtomicBool,
+) -> nanonet::Result<()> {
+    let listener = Listener::bind(listen, token_file)?;
+    println!("*** nanonet daemon listening on {}", listener.address()?);
     let _ = std::io::stdout().flush();
 
     let mut labs: HashMap<String, Runtime> = HashMap::new();
     while !shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _)) => {
-                let response = match read_request(stream.try_clone()?) {
-                    Ok(request) => handle_request(&request, &mut labs),
+            Ok(mut stream) => {
+                let response = match read_request(&mut *stream) {
+                    Ok(request) if listener.authorizes(&request) => {
+                        handle_request(&request, &mut labs)
+                    }
+                    Ok(_) => Response::error(
+                        401,
+                        "missing or wrong token (send 'Authorization: Bearer <token>')",
+                    ),
                     Err(error) => Response::error(400, error),
                 };
-                let _ = write_response(stream, &response);
+                let _ = write_response(&mut *stream, &response);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(error) => {
@@ -65,10 +236,7 @@ pub fn serve(listen: &str, shutdown: &AtomicBool) -> nanonet::Result<()> {
     Ok(())
 }
 
-fn read_request(mut stream: TcpStream) -> std::result::Result<Request, String> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .map_err(|error| error.to_string())?;
+fn read_request(stream: &mut dyn Stream) -> std::result::Result<Request, String> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -132,12 +300,13 @@ fn read_request(mut stream: TcpStream) -> std::result::Result<Request, String> {
     })
 }
 
-fn write_response(mut stream: TcpStream, response: &Response) -> std::io::Result<()> {
+fn write_response(stream: &mut dyn Stream, response: &Response) -> std::io::Result<()> {
     let body = serde_json::to_vec(&response.body).unwrap_or_else(|_| b"{}".to_vec());
     let reason = match response.status {
         200 => "OK",
         201 => "Created",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         409 => "Conflict",
         405 => "Method Not Allowed",

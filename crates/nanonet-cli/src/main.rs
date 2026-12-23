@@ -58,9 +58,15 @@ enum Command {
     Run(RunArgs),
     /// Run the HTTP/JSON control-plane daemon.
     Serve {
-        /// Address to listen on, e.g. 127.0.0.1:8080.
-        #[arg(long, default_value = "127.0.0.1:8080")]
-        listen: String,
+        /// Where to listen: `unix:<path>` or a TCP address such as
+        /// 127.0.0.1:8080, which needs --token-file. Defaults to
+        /// nanonet.sock in the state directory (/run/nanonet).
+        #[arg(long)]
+        listen: Option<String>,
+        /// File holding the token that TCP clients must send as
+        /// `Authorization: Bearer <token>`.
+        #[arg(long)]
+        token_file: Option<PathBuf>,
     },
     /// Check kernel, capabilities, namespace and tool prerequisites.
     Doctor,
@@ -212,7 +218,9 @@ fn run() -> nanonet::Result<()> {
         Some(Command::Clean { force }) => command_clean(force),
         Some(Command::Exec { host, command }) => command_exec(&host, &command),
         Some(Command::Run(args)) => command_run(args),
-        Some(Command::Serve { listen }) => daemon::serve(&listen, &shutdown),
+        Some(Command::Serve { listen, token_file }) => {
+            daemon::serve(listen.as_deref(), token_file.as_deref(), &shutdown)
+        }
         Some(Command::Doctor) => command_doctor(),
         Some(Command::Upgrade { version, force }) => update::upgrade(version.as_deref(), force),
         Some(Command::Uninstall) => update::uninstall(),

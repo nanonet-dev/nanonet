@@ -158,8 +158,8 @@ plane:
 # Run a command inside a host namespace of an active deployment
 sudo nanonet exec h1 -- ip addr
 
-# Start the HTTP/JSON daemon (see docs/daemon.md)
-sudo nanonet serve --listen 127.0.0.1:8080
+# Start the HTTP/JSON daemon on a private Unix socket (see docs/daemon.md)
+sudo nanonet serve
 ```
 
 Inside the interactive shell:

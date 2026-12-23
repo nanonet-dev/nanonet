@@ -87,7 +87,9 @@ check fails. See [Experiments & scenarios](experiments.md).
 ### `nanonet serve`
 
 Runs the HTTP/JSON control plane: host/lab deploy, exec, link changes,
-scenarios, stats, artifacts and teardown. See [HTTP daemon API](daemon.md) for
+scenarios, stats, artifacts and teardown. It listens on a private Unix socket by
+default; `--listen <address>` with `--token-file <file>` uses TCP instead. See
+[HTTP daemon API](daemon.md) for
 endpoints and request examples.
 
 ### `nanonet doctor`

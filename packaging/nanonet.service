@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/nanonet serve --listen 127.0.0.1:8080
+ExecStart=/usr/local/bin/nanonet serve
 Restart=on-failure
 # The daemon creates network namespaces, veth pairs, bridges and qdiscs.
 AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_ADMIN

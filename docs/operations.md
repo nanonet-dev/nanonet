@@ -83,7 +83,7 @@ to create namespaces, veth pairs, bridges and qdiscs.
 
 ## Daemon service
 
-`packaging/nanonet.service` starts `nanonet serve --listen 127.0.0.1:8080` with
+`packaging/nanonet.service` starts `nanonet serve` on its Unix socket with
 `CAP_NET_ADMIN` and `CAP_SYS_ADMIN`. See [`daemon.md`](daemon.md) for the API.
 
 ## Editor schema

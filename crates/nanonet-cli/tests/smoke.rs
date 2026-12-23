@@ -591,55 +591,170 @@ fn rootless_flag_reexecs_inside_user_namespace() {
     let _ = fs::remove_dir_all(dir);
 }
 
-#[test]
-fn daemon_health_and_bad_topology_errors() {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpStream;
+/// A running daemon, killed when dropped. `address` is what its banner shows.
+struct Daemon {
+    child: std::process::Child,
+    address: String,
+}
 
-    let mut child = Command::new(bin())
-        .args(["serve", "--listen", "127.0.0.1:0"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn daemon");
-    let stdout = child.stdout.take().expect("daemon stdout");
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        reader.read_line(&mut line).expect("read daemon banner");
-        if line.contains("listening on http://") {
-            break;
-        }
-        assert!(!line.is_empty(), "daemon exited without banner");
+impl Daemon {
+    fn start(run: &Path, args: &[&str]) -> Self {
+        use std::io::{BufRead, BufReader};
+
+        let mut child = Command::new(bin())
+            .arg("serve")
+            .args(args)
+            .env("NANONET_RUN_DIR", run)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn daemon");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .expect("read daemon banner");
+        let address = line
+            .split_once("listening on ")
+            .unwrap_or_else(|| panic!("unexpected banner: {line:?}"))
+            .1
+            .trim()
+            .to_string();
+        Self { child, address }
     }
-    let address = line
-        .split("http://")
-        .nth(1)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let mut stream = TcpStream::connect(&address).expect("connect to daemon");
-    stream
-        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    assert!(response.contains("\"status\":\"ok\""), "{response}");
+}
 
-    let body = "not: [a valid topology";
-    let mut stream = TcpStream::connect(&address).expect("connect to daemon");
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn http(
+    mut stream: impl std::io::Read + std::io::Write,
+    request: &str,
+    headers: &str,
+    body: &str,
+) -> String {
     write!(
         stream,
-        "POST /labs HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
+        "{request} HTTP/1.1\r\nHost: localhost\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+        body.len()
     )
     .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+#[test]
+fn daemon_uses_a_private_unix_socket_by_default() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixStream;
+
+    let dir = temp_dir("daemon-unix");
+    let run = dir.join("run");
+    let socket = run.join("nanonet.sock");
+    let mut daemon = Daemon::start(&run, &[]);
+    assert_eq!(daemon.address, format!("unix:{}", socket.display()));
+    let mode = fs::metadata(&socket).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let connect = || UnixStream::connect(&socket).expect("connect to daemon");
+    let response = http(connect(), "GET /health", "", "");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("\"status\":\"ok\""), "{response}");
+    let response = http(connect(), "POST /labs", "", "not: [a valid topology");
     assert!(response.starts_with("HTTP/1.1 400"), "{response}");
-    let _ = child.kill();
-    let _ = child.wait();
+
+    // A second daemon must not take over the socket of a running one.
+    let second = Command::new(bin())
+        .arg("serve")
+        .env("NANONET_RUN_DIR", &run)
+        .output()
+        .unwrap();
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already listening"));
+    let response = http(connect(), "GET /health", "", "");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    // SIGKILL leaves the socket file behind; the next daemon replaces it.
+    daemon.child.kill().unwrap();
+    daemon.child.wait().unwrap();
+    assert!(socket.exists());
+    let mut daemon = Daemon::start(&run, &[]);
+    let response = http(connect(), "GET /health", "", "");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    // A normal shutdown removes it.
+    let pid = daemon.child.id().to_string();
+    assert!(Command::new("kill").arg(pid).status().unwrap().success());
+    assert!(daemon.child.wait().unwrap().success());
+    assert!(!socket.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn daemon_requires_a_token_over_tcp() {
+    use std::net::TcpStream;
+    use std::os::unix::fs::PermissionsExt;
+
+    const TOKEN: &str = "0123456789abcdef0123";
+    let dir = temp_dir("daemon-tcp");
+    let run = dir.join("run");
+    let token_file = dir.join("token");
+    let token_path = token_file.to_str().unwrap();
+    let tcp = ["--listen", "127.0.0.1:0"];
+    let with_token = [&tcp[..], &["--token-file", token_path]].concat();
+    let write_token = |contents: &str, mode: u32| {
+        fs::write(&token_file, contents).unwrap();
+        fs::set_permissions(&token_file, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let refused = |args: &[&str], expected: &str| {
+        let output = Command::new(bin())
+            .arg("serve")
+            .args(args)
+            .env("NANONET_RUN_DIR", &run)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(stderr.contains(expected), "{stderr}");
+    };
+
+    refused(&tcp, "requires --token-file");
+    refused(&with_token, "No such file");
+    write_token(TOKEN, 0o644);
+    refused(&with_token, "accessible by every user");
+    write_token("short\n", 0o600);
+    refused(&with_token, "at least 16");
+    refused(&["--token-file", token_path], "only applies to TCP");
+
+    write_token(&format!("{TOKEN}\n"), 0o600);
+    let daemon = Daemon::start(&run, &with_token);
+    let address = daemon.address.strip_prefix("http://").unwrap();
+    let get = |request: &str, headers: &str| {
+        http(TcpStream::connect(address).unwrap(), request, headers, "")
+    };
+    for headers in [
+        String::new(),
+        "Authorization: Bearer \r\n".into(),
+        format!("Authorization: Bearer {TOKEN}x\r\n"),
+        format!("Authorization: Bearer {}\r\n", &TOKEN[1..]),
+        format!("Authorization: Bearer {}4\r\n", &TOKEN[..19]),
+        format!("Authorization: Basic {TOKEN}\r\n"),
+        format!("Authorization: {TOKEN}\r\n"),
+    ] {
+        for request in ["GET /health", "GET /labs", "POST /labs", "OPTIONS /labs"] {
+            let response = get(request, &headers);
+            assert!(
+                response.starts_with("HTTP/1.1 401"),
+                "{request} {headers:?}: {response}"
+            );
+        }
+    }
+    let response = get("GET /labs", &format!("Authorization: Bearer {TOKEN}\r\n"));
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    drop(daemon);
+    let _ = fs::remove_dir_all(dir);
 }
