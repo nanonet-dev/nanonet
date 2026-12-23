@@ -16,6 +16,7 @@ use crate::runtime::Runtime;
 use crate::topology::{parse_duration, parse_link_params_directional};
 
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Scenario {
     #[serde(default)]
     pub name: Option<String>,
@@ -29,6 +30,7 @@ pub struct Scenario {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScenarioStep {
     /// Offset from scenario start, e.g. `500ms`, `2s`.
     pub at: String,
@@ -77,7 +79,7 @@ pub enum ScenarioAction {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScenarioCheck {
     Ping {
         source: String,
@@ -164,49 +166,11 @@ impl Scenario {
                 )));
             }
             previous = at;
-            match step.action {
-                ScenarioAction::LinkDown | ScenarioAction::LinkUp | ScenarioAction::LinkClear => {
-                    require(
-                        step.a.is_some() && step.b.is_some(),
-                        index,
-                        "requires a and b",
-                    )?;
-                }
-                ScenarioAction::LinkParams => {
-                    require(
-                        step.a.is_some() && step.b.is_some(),
-                        index,
-                        "requires a and b",
-                    )?;
-                    let params = step
-                        .params
-                        .as_deref()
-                        .ok_or_else(|| Error::Topology(format!("step {index}: requires params")))?;
-                    parse_link_params_directional(params)
-                        .map_err(|error| Error::Topology(format!("step {index}: {error}")))?;
-                }
-                ScenarioAction::Exec => {
-                    require(step.host.is_some(), index, "requires host")?;
-                    require(step.command.is_some(), index, "requires command")?;
-                }
-                ScenarioAction::Capture => {
-                    require(step.host.is_some(), index, "requires host")?;
-                    require(step.interface.is_some(), index, "requires interface")?;
-                    require(step.output.is_some(), index, "requires output")?;
-                }
-                ScenarioAction::AddFlow => {
-                    require(step.switch.is_some(), index, "requires switch")?;
-                    require(step.flow.is_some(), index, "requires flow")?;
-                }
-                ScenarioAction::DelFlows => {
-                    require(step.switch.is_some(), index, "requires switch")?;
-                    // Ignoring it would delete every flow.
-                    require(
-                        step.flow.is_none(),
-                        index,
-                        "del_flows takes match, not flow",
-                    )?;
-                }
+            step.validate_fields()
+                .map_err(|error| Error::Topology(format!("step {index}: {error}")))?;
+            if let Some(params) = &step.params {
+                parse_link_params_directional(params)
+                    .map_err(|error| Error::Topology(format!("step {index}: {error}")))?;
             }
         }
         if let Some(duration) = &self.duration {
@@ -250,11 +214,40 @@ impl Scenario {
     }
 }
 
-fn require(present: bool, index: usize, message: &str) -> Result<()> {
-    if present {
+impl ScenarioStep {
+    /// Check that the step has the fields its action needs and no others:
+    /// ignoring one could change what the step does.
+    fn validate_fields(&self) -> std::result::Result<(), String> {
+        let (required, optional): (&[&str], &[&str]) = match self.action {
+            ScenarioAction::LinkDown | ScenarioAction::LinkUp | ScenarioAction::LinkClear => {
+                (&["a", "b"], &[])
+            }
+            ScenarioAction::LinkParams => (&["a", "b", "params"], &[]),
+            ScenarioAction::Exec => (&["host", "command"], &[]),
+            ScenarioAction::Capture => (&["host", "interface", "output"], &[]),
+            ScenarioAction::AddFlow => (&["switch", "flow"], &[]),
+            ScenarioAction::DelFlows => (&["switch"], &["match"]),
+        };
+        for (name, value) in [
+            ("a", &self.a),
+            ("b", &self.b),
+            ("params", &self.params),
+            ("host", &self.host),
+            ("command", &self.command),
+            ("interface", &self.interface),
+            ("output", &self.output),
+            ("switch", &self.switch),
+            ("flow", &self.flow),
+            ("match", &self.matching),
+        ] {
+            if value.is_none() && required.contains(&name) {
+                return Err(format!("requires {name}"));
+            }
+            if value.is_some() && !required.contains(&name) && !optional.contains(&name) {
+                return Err(format!("'{name}' does not apply to this action"));
+            }
+        }
         Ok(())
-    } else {
-        Err(Error::Topology(format!("step {index}: {message}")))
     }
 }
 
@@ -579,11 +572,38 @@ steps:
             ("action: del_flows", "requires switch"),
             (
                 "action: del_flows, switch: s1, flow: in_port=1",
-                "takes match",
+                "'flow' does not apply",
             ),
         ] {
             let error = step(fields).unwrap_err();
             assert!(error.contains(expected), "{fields}: {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_and_misplaced_fields() {
+        for (yaml, expected) in [
+            ("duraton: 1s", "`duraton`"),
+            (
+                "steps: [{at: 0ms, action: exec, host: h1, comand: ls}]",
+                "`comand`",
+            ),
+            (
+                "steps: [{at: 0ms, action: link_down, a: h1, b: s1, params: loss=1}]",
+                "'params' does not apply",
+            ),
+            ("steps: [{at: 0ms, action: link_down, a: h1}]", "requires b"),
+            (
+                "checks: [{type: ping, source: h1, target: h2, timout: 5}]",
+                "`timout`",
+            ),
+            (
+                "checks: [{type: ping, source: h1, target: h2, max: 5}]",
+                "`max`",
+            ),
+        ] {
+            let error = Scenario::from_yaml_str(yaml).unwrap_err().to_string();
+            assert!(error.contains(expected), "{yaml}: {error}");
         }
     }
 

@@ -439,6 +439,27 @@ impl Topology {
                     "host".to_string()
                 }
             });
+            let is_switch = kind.eq_ignore_ascii_case("switch");
+            for (field, present, for_switch) in [
+                ("ip", node.ip.is_some(), false),
+                ("ipv6", node.ipv6.is_some(), false),
+                ("subnet_mask", node.subnet_mask.is_some(), false),
+                ("gateway", node.gateway.is_some(), false),
+                ("mac", node.mac.is_some(), false),
+                ("forwarding", node.forwarding.is_some(), false),
+                ("cpu", node.cpu.is_some(), false),
+                ("switch_type", node.switch_type.is_some(), true),
+                ("controller", node.controller.is_some(), true),
+                ("dpid", node.dpid.is_some(), true),
+            ] {
+                if present && is_switch != for_switch {
+                    topo.record_error(format!(
+                        "node '{}': '{field}' only applies to {}",
+                        node.name,
+                        if for_switch { "switches" } else { "hosts" }
+                    ));
+                }
+            }
             if kind.eq_ignore_ascii_case("host") {
                 let ipv6 = match node.ipv6 {
                     Some(value) => match value.parse::<Ipv6Addr>() {
@@ -507,7 +528,7 @@ impl Topology {
                         host.set_cpu(cpu);
                     }
                 }
-            } else if kind.eq_ignore_ascii_case("switch") {
+            } else if is_switch {
                 let switch_type = match node
                     .switch_type
                     .as_deref()
@@ -1061,6 +1082,7 @@ pub(crate) fn validate_link_params(params: &LinkParams) -> std::result::Result<(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileTopology {
     name: Option<String>,
     ipbase: Option<String>,
@@ -1074,6 +1096,7 @@ struct FileTopology {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileNode {
     name: String,
     #[serde(rename = "type")]
@@ -1098,6 +1121,7 @@ enum FileDpid {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileLink {
     #[serde(alias = "a")]
     node_a: String,
@@ -1110,6 +1134,7 @@ struct FileLink {
     loss: Option<f64>,
     corrupt: Option<f64>,
     reorder: Option<f64>,
+    #[serde(alias = "dup")]
     duplicate: Option<f64>,
     max_queue_size: Option<u32>,
     /// Optional OVS VLAN tag applied to the switch endpoint port.
@@ -1121,6 +1146,7 @@ struct FileLink {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileLinkParams {
     #[serde(alias = "bw")]
     bandwidth: Option<f64>,
@@ -1129,6 +1155,7 @@ struct FileLinkParams {
     loss: Option<f64>,
     corrupt: Option<f64>,
     reorder: Option<f64>,
+    #[serde(alias = "dup")]
     duplicate: Option<f64>,
     max_queue_size: Option<u32>,
 }
@@ -1853,6 +1880,86 @@ links:
             assert!(topo.set_host_cpu("h1", cpu));
             let error = topo.build().unwrap_err().to_string();
             assert!(error.contains("invalid cpu limit"), "{cpu}: {error}");
+        }
+    }
+
+    #[test]
+    fn yaml_rejects_unknown_and_misplaced_fields() {
+        let base = "nodes:\n  - {name: h1, NODE}\n  - {name: s1, type: Switch, SWITCH}\n\
+                    links:\n  - {a: h1, b: s1, LINK}\n";
+        let load = |node: &str, switch: &str, link: &str, top: &str| {
+            let yaml = base
+                .replace("NODE", node)
+                .replace("SWITCH", switch)
+                .replace("LINK", link);
+            Topology::from_yaml_str(&format!("{yaml}{top}"))
+                .and_then(Topology::build)
+                .map_err(|error| error.to_string())
+        };
+        let (node, switch, link) = ("cpu: 1", "switch_type: ovs", "bw: 1");
+        load(node, switch, link, "arp: true\n").unwrap();
+
+        for (result, expected) in [
+            (load("cpus: 1", switch, link, ""), "`cpus`"),
+            (load(node, "switchtype: ovs", link, ""), "`switchtype`"),
+            (load(node, switch, "dealy: 5ms", ""), "`dealy`"),
+            (load(node, switch, "reverse: {bwidth: 1}", ""), "`bwidth`"),
+            (load(node, switch, link, "ipbse: 10.0.0.0/8\n"), "`ipbse`"),
+            (
+                load("dpid: 1", switch, link, ""),
+                "node 'h1': 'dpid' only applies to switches",
+            ),
+            (
+                load(node, "cpu: 1", link, ""),
+                "node 's1': 'cpu' only applies to hosts",
+            ),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+
+    #[test]
+    fn yaml_accepts_dup_as_duplicate() {
+        let yaml = "nodes: [{name: h1}, {name: h2}]\n\
+                    links: [{a: h1, b: h2, dup: 5, reverse: {dup: 7}}]\n";
+        let topo = Topology::from_yaml_str(yaml).unwrap().build().unwrap();
+        let duplicate = |node| topo.links()[0].params_for(node).unwrap().duplicate;
+        assert_eq!(duplicate("h1"), Some(5.0));
+        assert_eq!(duplicate("h2"), Some(7.0));
+    }
+
+    /// The schema must accept the same fields as the parser.
+    #[test]
+    fn schema_fields_match_the_parser() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../schema/nanonet-topology.schema.json"))
+                .unwrap();
+        let known = |error: String| -> std::collections::BTreeSet<String> {
+            let (_, fields) = error.split_once("expected one of ").expect(&error);
+            fields
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_string)
+                .collect()
+        };
+        fn error_of<T: serde::de::DeserializeOwned>() -> String {
+            let result = serde_yaml_ng::from_str::<T>("{unknown-field: 1}");
+            result.err().unwrap().to_string()
+        }
+        for (object, parsed) in [
+            (&schema, error_of::<FileTopology>()),
+            (&schema["$defs"]["node"], error_of::<FileNode>()),
+            (&schema["$defs"]["link"], error_of::<FileLink>()),
+            (
+                &schema["$defs"]["link_params"],
+                error_of::<FileLinkParams>(),
+            ),
+        ] {
+            let fields = object["properties"].as_object().unwrap();
+            assert_eq!(known(parsed), fields.keys().cloned().collect());
+            assert_eq!(object["additionalProperties"], false);
         }
     }
 

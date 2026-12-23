@@ -4,6 +4,10 @@ Topologies can be described in YAML for `nanonet validate`, `nanonet up`,
 `nanonet run` and `POST /labs`. A JSON Schema is available at
 [`../schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json).
 
+Unknown fields are errors, so a typo such as `dealy` cannot silently change an
+experiment. The same goes for fields that do not apply, such as `cpu` on a
+switch. Up to version 0.1.4 both were ignored.
+
 ## Complete example
 
 ```yaml
@@ -109,7 +113,7 @@ characters. Host interface names follow `<node>-eth<port>` and must fit the
 | `duplicate` / `dup` | No | Packet duplication percentage (0-100) |
 | `reorder` | No | Packet reordering percentage (0-100); requires `delay` |
 | `max_queue_size` | No | Queue limit in packets (default `1000`) |
-| `reverse` | No | Map of any of `bw`, `bandwidth`, `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `duplicate`, `max_queue_size` overriding `node_b -> node_a` |
+| `reverse` | No | Map of any of `bw`, `bandwidth`, `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `duplicate`, `dup`, `max_queue_size` overriding `node_b -> node_a` |
 | `vlan` | No | OVS access VLAN tag (0-4095) on the switch endpoint |
 | `vlan_trunks` | No | OVS trunk VLAN list on the switch endpoint (integers 0-4095) |
 

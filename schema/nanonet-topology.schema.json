@@ -4,6 +4,7 @@
   "title": "nanonet topology",
   "type": "object",
   "required": ["nodes"],
+  "additionalProperties": false,
   "properties": {
     "name": { "type": "string" },
     "ipbase": { "type": "string", "description": "IPv4 CIDR for automatic host allocation" },
@@ -25,6 +26,7 @@
     "node": {
       "type": "object",
       "required": ["name"],
+      "additionalProperties": false,
       "properties": {
         "name": { "type": "string" },
         "type": { "enum": ["Host", "Switch", "host", "switch"] },
@@ -57,13 +59,18 @@
         "corrupt": { "type": "number", "minimum": 0, "maximum": 100 },
         "reorder": { "type": "number", "minimum": 0, "maximum": 100 },
         "duplicate": { "type": "number", "minimum": 0, "maximum": 100 },
+        "dup": { "type": "number", "minimum": 0, "maximum": 100 },
         "max_queue_size": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false
     },
     "link": {
       "type": "object",
-      "required": ["node_a", "node_b"],
+      "allOf": [
+        { "oneOf": [{ "required": ["node_a"] }, { "required": ["a"] }] },
+        { "oneOf": [{ "required": ["node_b"] }, { "required": ["b"] }] }
+      ],
+      "additionalProperties": false,
       "properties": {
         "node_a": { "type": "string", "description": "Alias: a" },
         "node_b": { "type": "string", "description": "Alias: b" },
@@ -77,6 +84,7 @@
         "corrupt": { "type": "number", "minimum": 0, "maximum": 100 },
         "reorder": { "type": "number", "minimum": 0, "maximum": 100 },
         "duplicate": { "type": "number", "minimum": 0, "maximum": 100 },
+        "dup": { "type": "number", "minimum": 0, "maximum": 100 },
         "max_queue_size": { "type": "integer", "minimum": 1 },
         "vlan": { "type": "integer", "minimum": 0, "maximum": 4095, "description": "OVS access VLAN tag on the switch endpoint" },
         "vlan_trunks": {

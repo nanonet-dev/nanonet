@@ -46,6 +46,8 @@ Steps are applied at their timestamps while the scenario runner waits. Capture
 processes started by `capture` are killed at the end of the run. Checks run in
 order and a failing check makes `nanonet run` exit non-zero.
 
+Unknown fields, and step fields that the action does not use, are errors.
+
 ### OpenFlow steps
 
 ```yaml
