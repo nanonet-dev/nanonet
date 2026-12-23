@@ -105,7 +105,8 @@ implements RAII teardown through `Drop`; `teardown()` is idempotent.
 - Inspect: `.topology()`, `.hosts()`, `.bridges()`, `.controllers()`, `.links()`,
   `.host()`, `.switch()`, `.nat_gateway()`.
 - Control: `.set_link_state()`, `.set_link_params()`,
-  `.set_link_params_directional()`, `.set_switch_controller()`.
+  `.set_link_params_directional()`, `.set_switch_controller()`,
+  `.wait_for_controllers(timeout)`.
 - Tests/measurements: `.ping_pair()`, `.ping_all()`, `.ping_stats()`,
   `.iperf_pair()`, `.iperf_udp_pair()`.
 - Observability: `.stats()`, `.metadata()`, `.collect_artifacts(dir)`.

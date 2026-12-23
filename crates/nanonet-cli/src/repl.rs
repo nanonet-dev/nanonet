@@ -981,6 +981,9 @@ fn print_ovs_show(filter: Option<&str>) -> Result<()> {
         }
         found = true;
         println!("Bridge \"{}\"", bridge.name);
+        if let Some(datapath_id) = &bridge.datapath_id {
+            println!("    dpid: {datapath_id}");
+        }
         if let Some(fail_mode) = &bridge.fail_mode {
             println!("    fail_mode: {fail_mode}");
         }

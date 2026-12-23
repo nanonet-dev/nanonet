@@ -138,7 +138,30 @@ prevents recursive re-execution. See [Operations & packaging](operations.md).
 - `cmd=<command>,ip=...,port=...`: spawn a controller process, wait for its TCP
   target to listen, attach switches and kill it on teardown
 
-Per-switch `controller` fields in YAML override the topology-level controller.
+Per-switch `controller` fields in YAML override the topology-level controller;
+`cmd=` is only available for the whole topology.
+
+Controllers need Open vSwitch switches (`--switch ovs` or
+`switch_type: OpenvSwitch`). nanonet warns if a topology-level controller is
+configured but some switches are Linux bridges, and rejects a per-switch
+controller on a Linux bridge.
+
+`up --test` and `run --scenario` wait up to 12 seconds for the switches to
+connect to their controller. OVS only refreshes the connection status about
+every 5 seconds, so this can take a few seconds even with a fast controller.
+
+### Datapath IDs
+
+Each Open vSwitch switch gets the same datapath ID (DPID) on every run, so
+controller applications can refer to specific switches:
+
+1. the `dpid` field in YAML, if present;
+2. otherwise the first number in the switch name (`s1` is
+   `0000000000000001`);
+3. otherwise, or if that number is taken, the lowest free number.
+
+`nanonet validate`, `nanonet up` and `dpctl show` print them. Two labs that use
+the same controller at the same time need different `dpid` values.
 
 ## Link parameter specs
 

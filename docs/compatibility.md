@@ -37,6 +37,7 @@ This document tracks nanonet feature coverage.
 | OVS fail mode / STP / controller | Supported | via OVSDB and REPL |
 | OVS VLAN/tag/trunk configuration | Supported | YAML `vlan` / `vlan_trunks`, `ovs::set_port_vlan`, REPL `ovs-vsctl set port` |
 | Controllers (standalone/none/remote) | Supported | Fail mode standalone/secure |
+| Stable datapath IDs | Supported | From the switch name or YAML `dpid` |
 | Spawned external controller process | Supported | Readiness probe + teardown |
 | OpenFlow flow control (`ovs-ofctl`, `dpctl dump-flows`) | Not implemented | `dpctl show/dump-ports` covers bridge info |
 

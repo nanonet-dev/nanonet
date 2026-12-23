@@ -3,7 +3,7 @@
 //! This module speaks OVSDB directly over the Unix socket exposed by
 //! `ovsdb-server`; it never spawns `ovs-vsctl` or `ovs-ofctl`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -202,7 +202,11 @@ fn parse_uuid(value: &Value) -> Option<String> {
     }
 }
 
+/// OVSDB encodes a set with exactly one element as the bare element.
 fn parse_set(value: &Value) -> Vec<Value> {
+    if parse_uuid(value).is_some() {
+        return vec![value.clone()];
+    }
     match value.as_array() {
         Some(array) if array.first().and_then(Value::as_str) == Some("set") => array
             .get(1)
@@ -210,7 +214,8 @@ fn parse_set(value: &Value) -> Vec<Value> {
             .cloned()
             .unwrap_or_default(),
         Some(array) => array.clone(),
-        None => Vec::new(),
+        None if value.is_null() => Vec::new(),
+        None => vec![value.clone()],
     }
 }
 
@@ -361,6 +366,16 @@ pub fn bridge_exists(name: &str) -> Result<bool> {
 }
 
 pub fn create_bridge(name: &str, controller: Option<&str>) -> Result<()> {
+    create_bridge_with_dpid(name, controller, None)
+}
+
+/// Create a bridge with a fixed OpenFlow datapath ID. OVS picks one if `dpid`
+/// is `None`.
+pub fn create_bridge_with_dpid(
+    name: &str,
+    controller: Option<&str>,
+    dpid: Option<u64>,
+) -> Result<()> {
     let mut db = OvsDb::connect()?;
     if find_uuid_by_name(&mut db, "Bridge", name)?.is_some() {
         return Err(Error::Config(format!("OVS bridge '{name}' already exists")));
@@ -413,7 +428,11 @@ pub fn create_bridge(name: &str, controller: Option<&str>) -> Result<()> {
         }),
     );
     bridge_row.insert("external_ids".into(), empty_map());
-    bridge_row.insert("other_config".into(), empty_map());
+    let other_config = match dpid {
+        Some(dpid) => json!(["map", [["datapath-id", format!("{dpid:016x}")]]]),
+        None => empty_map(),
+    };
+    bridge_row.insert("other_config".into(), other_config);
     if let Some(controller) = controller_ref {
         bridge_row.insert("controller".into(), set_value(vec![controller]));
     }
@@ -789,6 +808,33 @@ pub fn set_controller(bridge: &str, target: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Names of the bridges that are connected to at least one controller.
+pub fn connected_bridges() -> Result<HashSet<String>> {
+    let mut db = OvsDb::connect()?;
+    let connected: HashSet<String> = select(
+        &mut db,
+        "Controller",
+        &["_uuid"],
+        where_eq("is_connected", json!(true)),
+    )?
+    .iter()
+    .filter_map(|row| row.get("_uuid").and_then(parse_uuid))
+    .collect();
+    let bridges = select(&mut db, "Bridge", &["name", "controller"], json!([]))?;
+    Ok(bridges
+        .iter()
+        .filter(|row| {
+            row.get("controller").is_some_and(|controllers| {
+                parse_set(controllers)
+                    .iter()
+                    .filter_map(parse_uuid)
+                    .any(|uuid| connected.contains(&uuid))
+            })
+        })
+        .filter_map(|row| row.get("name")?.as_str().map(str::to_string))
+        .collect())
+}
+
 pub fn set_fail_mode(bridge: &str, mode: &str) -> Result<()> {
     if !matches!(mode, "standalone" | "secure") {
         return Err(Error::Config(format!(
@@ -819,6 +865,8 @@ pub struct OvsBridgeInfo {
     pub ports: Vec<String>,
     pub port_details: Vec<OvsPortInfo>,
     pub controller: Option<String>,
+    /// OpenFlow datapath ID as 16 hexadecimal digits.
+    pub datapath_id: Option<String>,
     pub fail_mode: Option<String>,
     pub stp: bool,
     pub protocols: Vec<String>,
@@ -839,6 +887,7 @@ pub fn show() -> Result<Vec<OvsBridgeInfo>> {
             "stp_enable",
             "protocols",
             "datapath_type",
+            "datapath_id",
         ],
         json!([]),
     )?;
@@ -893,6 +942,7 @@ pub fn show() -> Result<Vec<OvsBridgeInfo>> {
                 ports,
                 port_details,
                 controller,
+                datapath_id: row.get("datapath_id").and_then(parse_optional_string),
                 fail_mode: row.get("fail_mode").and_then(parse_optional_string),
                 stp: row
                     .get("stp_enable")
@@ -919,6 +969,13 @@ mod tests {
         let value = json!(["set", [["uuid", "abc"], ["uuid", "def"]]]);
         let uuids: Vec<String> = parse_set(&value).iter().filter_map(parse_uuid).collect();
         assert_eq!(uuids, vec!["abc", "def"]);
+        assert_eq!(
+            parse_set(&json!(["uuid", "abc"])),
+            vec![json!(["uuid", "abc"])]
+        );
+        assert_eq!(parse_u16_set(&json!(10)), vec![10]);
+        assert_eq!(parse_string_list(&json!("OpenFlow13")), vec!["OpenFlow13"]);
+        assert!(parse_set(&json!(["set", []])).is_empty());
         assert_eq!(
             parse_optional_string(&json!("standalone")),
             Some("standalone".into())

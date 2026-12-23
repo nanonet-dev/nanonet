@@ -37,6 +37,7 @@ nodes:
     type: Switch
     switch_type: OpenvSwitch
     controller: remote,ip=127.0.0.1,port=6653
+    dpid: 1
 
 links:
   - node_a: h1
@@ -86,7 +87,8 @@ links:
 | `mac` | No | Explicit MAC address for the first interface (e.g. `02:00:00:00:00:01`) |
 | `forwarding` | No | Enable IPv4/IPv6 forwarding inside the namespace (router mode, default `false`) |
 | `switch_type` | Switch only | `LinuxBridge` (default) or `OpenvSwitch` (aliases: `linux_bridge`, `openvswitch`, `ovs`) |
-| `controller` | Switch only | Per-switch OVS controller target; overrides topology-level `controller` |
+| `controller` | OVS only | Controller spec for this switch (`none`, `default`, `remote,...` or a target such as `tcp:127.0.0.1:6653`); overrides topology-level `controller` |
+| `dpid` | OVS only | OpenFlow datapath ID: a number, `0x`-prefixed hex or 16 hex digits. See [Datapath IDs](cli.md#datapath-ids) |
 
 Switch names are also kernel bridge names in the topology and are limited to 15
 characters. Host interface names follow `<node>-eth<port>` and must fit the

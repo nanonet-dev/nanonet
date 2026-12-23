@@ -173,14 +173,16 @@ impl Runtime {
         }
         hosts::write(scope.netns_dir(), &host_configs)?;
 
-        let default_controller = self.topology.controller().target().map(str::to_string);
         for (config, kernel_name) in switch_configs.iter().zip(bridge_kernel_names.iter()) {
-            let mut switch = Switch::scoped(
-                config.name(),
-                config.switch_type(),
-                default_controller.as_deref(),
-                kernel_name,
-            );
+            let target = config
+                .controller_target(self.topology.controller())
+                .map_err(Error::Config)?;
+            let switch_type = match config.switch_type() {
+                SwitchType::LinuxBridge => SwitchType::LinuxBridge,
+                SwitchType::OpenvSwitch { .. } => SwitchType::OpenvSwitch { controller: target },
+            };
+            let mut switch = Switch::scoped(config.name(), &switch_type, None, kernel_name)
+                .with_dpid(config.dpid());
             switch.create()?;
             self.bridges.push(switch);
         }
@@ -552,6 +554,32 @@ impl Runtime {
             .switch(switch)
             .ok_or_else(|| Error::Config(format!("unknown switch '{switch}'")))?;
         switch.set_controller(target)
+    }
+
+    /// Wait until every switch with a controller is connected to it. Returns
+    /// the names of the switches that are not connected after `timeout`.
+    ///
+    /// OVS refreshes the status it reports about every 5 seconds, so allow for
+    /// more than that. Passive targets such as `ptcp:` are not waited for.
+    pub fn wait_for_controllers(&self, timeout: std::time::Duration) -> Result<Vec<String>> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut waiting: Vec<&Switch> = self
+            .bridges
+            .iter()
+            .filter(|s| {
+                s.controller()
+                    .is_some_and(|target| !target.starts_with('p'))
+            })
+            .collect();
+        while !waiting.is_empty() {
+            let connected = ovs::connected_bridges()?;
+            waiting.retain(|switch| !connected.contains(switch.kernel_name()));
+            if waiting.is_empty() || std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Ok(waiting.iter().map(|s| s.name().to_string()).collect())
     }
 
     pub fn ping_pair(&self, source: &str, target: &str, timeout_secs: u32) -> Result<bool> {

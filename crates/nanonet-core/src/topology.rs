@@ -181,6 +181,50 @@ impl Topology {
     }
 
     /// Set OVS VLAN tag/trunk configuration for the switch endpoint of a link.
+    /// Set the OpenFlow datapath ID of an Open vSwitch switch.
+    pub fn set_switch_dpid(&mut self, name: &str, dpid: u64) -> bool {
+        match self.switches.iter_mut().find(|s| s.name() == name) {
+            Some(switch) => {
+                switch.set_dpid(dpid);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Set a controller specification for one switch, overriding the
+    /// topology-level controller.
+    pub fn set_switch_controller(&mut self, name: &str, spec: &str) -> bool {
+        match self.switches.iter_mut().find(|s| s.name() == name) {
+            Some(switch) => {
+                switch.set_controller(spec);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Valid but probably unintended settings, for display to the user.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let bridges: Vec<&str> = self
+            .switches
+            .iter()
+            .filter(|s| *s.switch_type() == SwitchType::LinuxBridge)
+            .map(SwitchConfig::name)
+            .collect();
+        if let Some(target) = self.controller.target()
+            && !bridges.is_empty()
+        {
+            warnings.push(format!(
+                "controller {target} is not used by {}: Linux bridges do not support OpenFlow \
+                 (use '--switch ovs' or 'switch_type: OpenvSwitch')",
+                bridges.join(", ")
+            ));
+        }
+        warnings
+    }
+
     pub fn set_link_vlan(
         &mut self,
         node_a: &str,
@@ -455,9 +499,7 @@ impl Topology {
                     .as_str()
                 {
                     "linuxbridge" | "bridge" => SwitchType::LinuxBridge,
-                    "openvswitch" | "ovs" => SwitchType::OpenvSwitch {
-                        controller: node.controller,
-                    },
+                    "openvswitch" | "ovs" => SwitchType::OpenvSwitch { controller: None },
                     other => {
                         topo.record_error(format!(
                             "switch '{}' has unknown switch_type '{other}'",
@@ -466,7 +508,25 @@ impl Topology {
                         SwitchType::LinuxBridge
                     }
                 };
+                let existing = topo.switches.len();
                 topo = topo.add_switch(&node.name, switch_type);
+                if topo.switches.len() > existing {
+                    if let Some(controller) = &node.controller {
+                        topo.set_switch_controller(&node.name, controller);
+                    }
+                    let dpid = match node.dpid {
+                        Some(FileDpid::Number(dpid)) => Some(Ok(dpid)),
+                        Some(FileDpid::Text(text)) => Some(parse_dpid(&text)),
+                        None => None,
+                    };
+                    match dpid {
+                        Some(Ok(dpid)) => {
+                            topo.set_switch_dpid(&node.name, dpid);
+                        }
+                        Some(Err(e)) => topo.record_error(format!("switch '{}': {e}", node.name)),
+                        None => {}
+                    }
+                }
             } else {
                 topo.record_error(format!(
                     "node '{}' has unknown type '{}' (expected Host or Switch)",
@@ -615,6 +675,8 @@ impl Topology {
         self.assign_missing_ipv6()?;
         self.assign_nat()?;
         self.validate_interface_names()?;
+        self.validate_switch_controllers()?;
+        self.assign_dpids()?;
 
         let mut seen = HashSet::new();
         for host in &self.hosts {
@@ -640,6 +702,72 @@ impl Topology {
         }
 
         Ok(self)
+    }
+
+    fn validate_switch_controllers(&self) -> Result<()> {
+        for switch in &self.switches {
+            let fail = |message: &str| {
+                Err(Error::Topology(format!(
+                    "switch '{}': {message}",
+                    switch.name()
+                )))
+            };
+            let target = match switch.controller_target(&ControllerSpec::None) {
+                Ok(target) => target,
+                Err(message) => return fail(&message),
+            };
+            if *switch.switch_type() == SwitchType::LinuxBridge
+                && (target.is_some() || switch.dpid().is_some())
+            {
+                return fail(
+                    "'controller' and 'dpid' need an Open vSwitch switch \
+                     (set 'switch_type: OpenvSwitch' or use '--switch ovs')",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Give every Open vSwitch switch a stable datapath ID, so controllers can
+    /// recognise it across runs. Explicit IDs win, then the first number in the
+    /// name (`s1` is 1), then the lowest free number.
+    fn assign_dpids(&mut self) -> Result<()> {
+        let mut used = HashSet::new();
+        for switch in &self.switches {
+            let Some(dpid) = switch.dpid() else {
+                continue;
+            };
+            if dpid == 0 {
+                return Err(Error::Topology(format!(
+                    "switch '{}': dpid must not be zero",
+                    switch.name()
+                )));
+            }
+            if !used.insert(dpid) {
+                return Err(Error::Topology(format!(
+                    "duplicate dpid {dpid:016x} (used by switch '{}')",
+                    switch.name()
+                )));
+            }
+        }
+        let needs_dpid = |switch: &SwitchConfig| {
+            switch.dpid().is_none() && *switch.switch_type() != SwitchType::LinuxBridge
+        };
+        for switch in self.switches.iter_mut().filter(|s| needs_dpid(s)) {
+            if let Some(dpid) = number_in_name(switch.name())
+                && used.insert(dpid)
+            {
+                switch.set_dpid(dpid);
+            }
+        }
+        let mut next = 1;
+        for switch in self.switches.iter_mut().filter(|s| needs_dpid(s)) {
+            while !used.insert(next) {
+                next += 1;
+            }
+            switch.set_dpid(next);
+        }
+        Ok(())
     }
 
     /// Validate that generated veth interface names fit the kernel limit.
@@ -838,6 +966,32 @@ impl Topology {
     }
 }
 
+/// First run of digits in a node name, if it is a usable datapath ID.
+fn number_in_name(name: &str) -> Option<u64> {
+    name.split(|c: char| !c.is_ascii_digit())
+        .find(|digits| !digits.is_empty())?
+        .parse()
+        .ok()
+        .filter(|number| *number != 0)
+}
+
+/// Parse a textual datapath ID. Only unambiguous hexadecimal is accepted:
+/// a `0x` prefix, or all 16 digits, optionally separated by colons.
+fn parse_dpid(value: &str) -> std::result::Result<u64, String> {
+    let digits = match value.strip_prefix("0x") {
+        Some(digits) => digits.to_string(),
+        None => Some(value.replace(':', ""))
+            .filter(|digits| digits.len() == 16)
+            .unwrap_or_default(),
+    };
+    Some(digits)
+        .filter(|digits| digits.chars().all(|c| c.is_ascii_hexdigit()))
+        .and_then(|digits| u64::from_str_radix(&digits, 16).ok())
+        .ok_or_else(|| {
+            format!("invalid dpid '{value}' (use a number, 0x-prefixed hex or 16 hex digits)")
+        })
+}
+
 fn valid_node_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -906,6 +1060,14 @@ struct FileNode {
     forwarding: Option<bool>,
     switch_type: Option<String>,
     controller: Option<String>,
+    dpid: Option<FileDpid>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum FileDpid {
+    Number(u64),
+    Text(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -1273,6 +1435,103 @@ links:
         let params = topo.links()[0].params();
         assert_eq!(params.bandwidth_kbps, Some(10_000));
         assert_eq!(params.delay, Some(Duration::from_millis(5)));
+    }
+
+    fn ovs_topology(switches: &str) -> Result<Topology> {
+        Topology::from_yaml_str(&format!(
+            "nodes:\n  - name: h1\n    ip: 10.0.0.1\n{switches}"
+        ))?
+        .build()
+    }
+
+    #[test]
+    fn dpids_are_stable_and_configurable() {
+        let topology = ovs_topology(
+            "  - {name: s2, switch_type: ovs}
+  - {name: s1, switch_type: ovs}
+  - {name: core, switch_type: ovs}
+  - {name: sw2, switch_type: ovs}
+  - {name: a, switch_type: ovs, dpid: 10}
+  - {name: b, switch_type: ovs, dpid: \"0x1f\"}
+  - {name: c, switch_type: ovs, dpid: 0000000000000010}
+  - {name: d, switch_type: ovs, dpid: \"00:00:00:00:00:00:00:20\"}
+  - {name: br1, switch_type: bridge}
+",
+        )
+        .unwrap();
+        let dpids: Vec<_> = topology.switches().iter().map(|s| s.dpid()).collect();
+        let expected = [2, 1, 3, 4, 10, 0x1f, 0x10, 0x20].map(Some);
+        assert_eq!(dpids[..8], expected);
+        assert_eq!(dpids[8], None);
+        // Building again, as deployment does, must not change anything.
+        let again = topology.build().unwrap();
+        assert_eq!(again.switches()[2].dpid(), Some(3));
+    }
+
+    #[test]
+    fn invalid_dpids_are_rejected() {
+        for switches in [
+            "  - {name: s1, switch_type: ovs, dpid: 0}\n",
+            "  - {name: s1, switch_type: ovs, dpid: \"12\"}\n",
+            "  - {name: s1, switch_type: ovs, dpid: \"0x\"}\n",
+            "  - {name: s1, switch_type: bridge, dpid: 1}\n",
+            "  - {name: a, switch_type: ovs, dpid: 5}\n  - {name: b, switch_type: ovs, dpid: 5}\n",
+        ] {
+            assert!(ovs_topology(switches).is_err(), "{switches}");
+        }
+    }
+
+    #[test]
+    fn switch_controllers_are_parsed_and_override_the_default() {
+        let topology = ovs_topology(
+            "  - {name: s1, switch_type: ovs, controller: \"remote,ip=10.9.9.9,port=6633\"}
+  - {name: s2, switch_type: ovs, controller: \"tcp:10.8.8.8:6653\"}
+  - {name: s3, switch_type: ovs, controller: none}
+  - {name: s4, switch_type: ovs}
+",
+        )
+        .unwrap();
+        let default = ControllerSpec::parse("remote,ip=127.0.0.1").unwrap();
+        let targets: Vec<_> = topology
+            .switches()
+            .iter()
+            .map(|s| s.controller_target(&default).unwrap())
+            .collect();
+        assert_eq!(
+            targets.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            [
+                Some("tcp:10.9.9.9:6633"),
+                Some("tcp:10.8.8.8:6653"),
+                None,
+                Some("tcp:127.0.0.1:6653")
+            ]
+        );
+        for controller in ["bogus", "cmd=ryu"] {
+            let switches =
+                format!("  - {{name: s1, switch_type: ovs, controller: \"{controller}\"}}\n");
+            assert!(ovs_topology(&switches).is_err(), "{controller}");
+        }
+    }
+
+    #[test]
+    fn controllers_on_linux_bridges_are_reported() {
+        let bridge = "  - {name: s1, switch_type: bridge, controller: \"tcp:10.0.0.9:6653\"}\n";
+        assert!(ovs_topology(bridge).is_err());
+
+        // Switching the backend keeps the switch's own controller.
+        let yaml = format!("nodes:\n  - name: h1\n{bridge}");
+        let mut topology = Topology::from_yaml_str(&yaml).unwrap();
+        topology.override_switch_type(SwitchType::OpenvSwitch { controller: None });
+        let topology = topology.build().unwrap();
+        assert_eq!(
+            topology.switches()[0].controller(),
+            Some("tcp:10.0.0.9:6653")
+        );
+
+        let remote = ControllerSpec::parse("remote,ip=127.0.0.1").unwrap();
+        let topology = ovs_topology("  - {name: s1, switch_type: bridge}\n").unwrap();
+        assert!(topology.warnings().is_empty());
+        assert_eq!(topology.with_controller(remote).warnings().len(), 1);
     }
 
     #[test]

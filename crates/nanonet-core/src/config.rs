@@ -217,6 +217,8 @@ pub enum SwitchType {
 pub struct SwitchConfig {
     name: String,
     switch_type: SwitchType,
+    controller: Option<String>,
+    dpid: Option<u64>,
 }
 
 impl SwitchConfig {
@@ -224,6 +226,8 @@ impl SwitchConfig {
         Self {
             name: name.to_string(),
             switch_type,
+            controller: None,
+            dpid: None,
         }
     }
 
@@ -237,6 +241,49 @@ impl SwitchConfig {
 
     pub fn set_switch_type(&mut self, switch_type: SwitchType) {
         self.switch_type = switch_type;
+    }
+
+    /// Controller specification for this switch, if it has its own.
+    pub fn controller(&self) -> Option<&str> {
+        match &self.switch_type {
+            SwitchType::OpenvSwitch {
+                controller: Some(controller),
+            } => Some(controller),
+            _ => self.controller.as_deref(),
+        }
+    }
+
+    /// Set a controller specification that overrides the topology's. Unlike
+    /// the one in [`SwitchType`], it survives a change of switch type.
+    pub fn set_controller(&mut self, spec: &str) {
+        self.controller = Some(spec.to_string());
+    }
+
+    /// OpenFlow datapath ID. `Topology::build` assigns one to every Open
+    /// vSwitch switch that has none.
+    pub fn dpid(&self) -> Option<u64> {
+        self.dpid
+    }
+
+    pub fn set_dpid(&mut self, dpid: u64) {
+        self.dpid = Some(dpid);
+    }
+
+    /// Target this switch connects to: its own controller if it has one,
+    /// otherwise the topology's.
+    pub fn controller_target(
+        &self,
+        default: &ControllerSpec,
+    ) -> std::result::Result<Option<String>, String> {
+        let Some(spec) = self.controller() else {
+            return Ok(default.target().map(str::to_string));
+        };
+        match ControllerSpec::parse(spec)? {
+            ControllerSpec::Process { .. } => Err(
+                "controller commands (cmd=...) are only supported for the whole topology".into(),
+            ),
+            spec => Ok(spec.target().map(str::to_string)),
+        }
     }
 }
 

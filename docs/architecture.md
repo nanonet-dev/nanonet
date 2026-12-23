@@ -33,6 +33,8 @@ Controller specs support:
   target to listen, connect switches to it, and kill it during teardown.
 
 Per-switch `controller` fields in YAML override the topology-level controller.
+Datapath IDs are fixed through `other_config:datapath-id`; `Topology::build`
+derives them from the `dpid` field or the switch name.
 
 ### Links and traffic control
 

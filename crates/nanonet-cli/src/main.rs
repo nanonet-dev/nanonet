@@ -172,6 +172,9 @@ enum TestKind {
     Iperf,
 }
 
+/// Longer than the 5 s interval at which OVS refreshes the connection status.
+const CONTROLLER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+
 fn main() -> ExitCode {
     init_tracing();
     match run() {
@@ -502,6 +505,7 @@ fn command_up(
     );
 
     if let Some(test) = args.test {
+        wait_for_controllers(&runtime)?;
         return run_test(&runtime, test);
     }
 
@@ -544,6 +548,7 @@ fn command_run(args: RunArgs) -> nanonet::Result<()> {
 
     let mut failed = false;
     if let Some(scenario) = &scenario {
+        wait_for_controllers(&runtime)?;
         println!(
             "*** running scenario '{}'",
             scenario.name.as_deref().unwrap_or("unnamed")
@@ -599,6 +604,23 @@ fn parse_switch_type(value: &str) -> nanonet::Result<SwitchType> {
             "unknown switch backend '{other}' (use linuxbridge or openvswitch)"
         ))),
     }
+}
+
+/// Give switches time to reach their controller before measuring anything.
+fn wait_for_controllers(runtime: &Runtime) -> nanonet::Result<()> {
+    if runtime.bridges().iter().all(|s| s.controller().is_none()) {
+        return Ok(());
+    }
+    println!("*** waiting for switches to connect to their controller");
+    let missing = runtime.wait_for_controllers(CONTROLLER_TIMEOUT)?;
+    if !missing.is_empty() {
+        eprintln!(
+            "*** warning: no controller connection after {}s: {}",
+            CONTROLLER_TIMEOUT.as_secs(),
+            missing.join(", ")
+        );
+    }
+    Ok(())
 }
 
 fn run_test(runtime: &Runtime, test: TestKind) -> nanonet::Result<()> {
@@ -789,10 +811,17 @@ fn print_topology(topology: &Topology) {
             SwitchType::LinuxBridge => "linux_bridge",
             SwitchType::OpenvSwitch { .. } => "openvswitch",
         };
-        println!("    switch {} ({kind})", switch.name());
+        let dpid = switch
+            .dpid()
+            .map(|dpid| format!(", dpid {dpid:016x}"))
+            .unwrap_or_default();
+        println!("    switch {} ({kind}{dpid})", switch.name());
     }
     for link in topology.links() {
         println!("    link   {} <-> {}", link.node_a(), link.node_b());
+    }
+    for warning in topology.warnings() {
+        eprintln!("*** warning: {warning}");
     }
 }
 

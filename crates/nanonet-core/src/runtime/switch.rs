@@ -17,6 +17,7 @@ pub struct Switch {
     kind: SwitchKind,
     ifindex: Option<u32>,
     controller: Option<String>,
+    dpid: Option<u64>,
 }
 
 impl Switch {
@@ -39,6 +40,7 @@ impl Switch {
                 kind: SwitchKind::LinuxBridge,
                 ifindex: None,
                 controller: None,
+                dpid: None,
             },
             SwitchType::OpenvSwitch { controller } => Self {
                 name: name.to_string(),
@@ -48,8 +50,20 @@ impl Switch {
                 controller: controller
                     .clone()
                     .or_else(|| default_controller.map(str::to_string)),
+                dpid: None,
             },
         }
+    }
+
+    /// Use a fixed OpenFlow datapath ID instead of one chosen by OVS.
+    pub fn with_dpid(mut self, dpid: Option<u64>) -> Self {
+        self.dpid = dpid;
+        self
+    }
+
+    /// Configured OpenFlow datapath ID.
+    pub fn dpid(&self) -> Option<u64> {
+        self.dpid
     }
 
     pub fn name(&self) -> &str {
@@ -91,9 +105,11 @@ impl Switch {
                 self.ifindex = Some(index);
                 Ok(())
             }
-            SwitchKind::OpenvSwitch => {
-                ovs::create_bridge(self.kernel_name(), self.controller.as_deref())
-            }
+            SwitchKind::OpenvSwitch => ovs::create_bridge_with_dpid(
+                self.kernel_name(),
+                self.controller.as_deref(),
+                self.dpid,
+            ),
         }
     }
 
