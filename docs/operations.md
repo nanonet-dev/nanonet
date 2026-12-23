@@ -95,5 +95,6 @@ validation. `nanonet validate <file>` remains the authoritative semantic check.
 
 ## CI
 
-`.github/workflows/ci.yml` runs formatting, clippy, workspace tests, the
-user-namespace integration suite and a release build.
+`.github/workflows/ci.yml` runs formatting, clippy, workspace tests (including
+Open vSwitch), the user-namespace integration suite, the CPU limit test and a
+release build. Releases run the same checks first.

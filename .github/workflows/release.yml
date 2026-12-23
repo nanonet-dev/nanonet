@@ -10,15 +10,19 @@ permissions:
   id-token: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   release:
+    needs: checks
     runs-on: ubuntu-latest
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
 
       - name: Check tag matches package versions
@@ -58,12 +62,6 @@ jobs:
               sys.exit("\n".join(errors))
           print(f"release version {expected} matches both crates and Cargo.lock")
           PY
-
-      - name: Format, lint and test
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
 
       - name: Build release binary
         run: |

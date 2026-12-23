@@ -4,10 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs the same checks.
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      # Missing tools must fail the tests that need them, not skip them.
+      NANONET_TEST_NO_SKIP: 1
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -18,16 +26,26 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
           sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
+      - name: Install tools used by the tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            iperf iputils-ping openvswitch-switch
+          sudo modprobe openvswitch
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: User-namespace integration tests
+        # The CPU limit test needs a cgroup and runs in the next step.
+        run: >
+          unshare -Urmn cargo test -p nanonet --test runtime --
+          --ignored --test-threads=1 --skip host_cpu
+      - name: CPU limit test
+        # Cargo builds as the normal user; only the test itself runs as root.
         run: |
-          if unshare -Urmn true 2>/dev/null; then
-            unshare -Urmn cargo test -p nanonet --test runtime -- --ignored --test-threads=1
-          else
-            sudo -E env "PATH=$PATH" cargo test -p nanonet --test runtime -- --ignored --test-threads=1
-            sudo chown -R "$(id -u):$(id -g)" target
-          fi
+          echo +cpu | sudo tee /sys/fs/cgroup/cgroup.subtree_control
+          sudo mkdir /sys/fs/cgroup/nanonet-ci
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo env NANONET_TEST_NO_SKIP=1 NANONET_CGROUP_DIR=/sys/fs/cgroup/nanonet-ci"
+          cargo test -p nanonet --test runtime -- --ignored host_cpu
       - name: Build release binary
         run: cargo build --release --bin nanonet

@@ -97,6 +97,16 @@ impl Drop for Terminal {
     }
 }
 
+/// Skip a test whose requirements are missing, or fail it if
+/// `NANONET_TEST_NO_SKIP` is set, as in CI.
+fn skip(reason: &str) {
+    assert!(
+        std::env::var_os("NANONET_TEST_NO_SKIP").is_none(),
+        "test cannot run: {reason}"
+    );
+    eprintln!("skipping: {reason}");
+}
+
 #[test]
 fn ctrl_c_stops_the_command_but_not_the_shell() {
     let available = Command::new("unshare")
@@ -104,7 +114,7 @@ fn ctrl_c_stops_the_command_but_not_the_shell() {
         .status()
         .is_ok_and(|status| status.success());
     if !available {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = std::env::temp_dir().join(format!("nanonet-test-ctrl-c-{}", std::process::id()));

@@ -11,6 +11,16 @@ fn example_topology() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topology.yaml")
 }
 
+/// Skip a test whose requirements are missing, or fail it if
+/// `NANONET_TEST_NO_SKIP` is set, as in CI.
+fn skip(reason: &str) {
+    assert!(
+        std::env::var_os("NANONET_TEST_NO_SKIP").is_none(),
+        "test cannot run: {reason}"
+    );
+    eprintln!("skipping: {reason}");
+}
+
 fn unshare_available() -> bool {
     Command::new("unshare")
         .args(["-Urn", "true"])
@@ -86,7 +96,7 @@ links:
 #[test]
 fn deploy_pingall_and_cleanup_in_user_namespace() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = temp_dir("deploy");
@@ -126,7 +136,7 @@ fn deploy_pingall_and_cleanup_in_user_namespace() {
 #[test]
 fn topology_template_with_mac_arp_and_link_defaults_deploys() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = temp_dir("template");
@@ -167,7 +177,7 @@ fn topology_template_with_mac_arp_and_link_defaults_deploys() {
 #[test]
 fn iperf_test_runs_when_iperf_is_available() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     if Command::new("iperf")
@@ -178,7 +188,7 @@ fn iperf_test_runs_when_iperf_is_available() {
         .map(|status| !status.success())
         .unwrap_or(true)
     {
-        eprintln!("skipping: iperf is not installed");
+        skip("iperf is not installed");
         return;
     }
     let dir = temp_dir("iperf");
@@ -210,7 +220,7 @@ fn iperf_test_runs_when_iperf_is_available() {
 #[test]
 fn openvswitch_deploys_with_private_ovsdb_when_available() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let ovsdb_server = Path::new("/usr/sbin/ovsdb-server");
@@ -227,7 +237,7 @@ fn openvswitch_deploys_with_private_ovsdb_when_available() {
             .map(|status| !status.success())
             .unwrap_or(true)
     {
-        eprintln!("skipping: Open vSwitch tools are not installed");
+        skip("Open vSwitch tools are not installed");
         return;
     }
     let dir = temp_dir("ovs");
@@ -386,7 +396,7 @@ printf 'ovs-ofctl --names show s1\nexit\n' | "{bin}" up --topo single,8 --switch
 #[test]
 fn nat_topology_deploys_and_forwards_to_root_namespace() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = temp_dir("nat");
@@ -433,7 +443,7 @@ fn nat_topology_deploys_and_forwards_to_root_namespace() {
 #[test]
 fn no_repl_deploys_and_tears_down() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = temp_dir("norepl");
@@ -463,7 +473,7 @@ fn no_repl_deploys_and_tears_down() {
 #[test]
 fn run_scenario_collects_artifacts_and_checks() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = temp_dir("run");
@@ -568,7 +578,7 @@ fn doctor_reports_environment() {
 #[test]
 fn rootless_flag_reexecs_inside_user_namespace() {
     if !unshare_available() {
-        eprintln!("skipping: unprivileged user/network namespaces are unavailable");
+        skip("unprivileged user/network namespaces are unavailable");
         return;
     }
     let dir = temp_dir("rootless");

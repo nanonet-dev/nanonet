@@ -84,15 +84,19 @@ See [Benchmarks & isolation](benchmarks.md).
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
-4. `unshare -Urmn cargo test -p nanonet --test runtime -- --ignored --test-threads=1`
-5. `cargo build --release --bin nanonet`
+4. the ignored runtime suite inside `unshare -Urmn`
+5. the CPU limit test as root with its own cgroup
+6. `cargo build --release --bin nanonet`
+
+Tests skip themselves when a tool such as `iperf` or Open vSwitch is missing. CI
+installs the tools and sets `NANONET_TEST_NO_SKIP=1`, which makes those tests
+fail instead. Set it locally to be sure that everything ran.
 
 ## Publishing a release
 
 Releases are automated by `.github/workflows/release.yml` when a `vX.Y.Z` tag is
 pushed. The workflow verifies that both crate versions, the CLI's `nanonet`
-dependency version and `Cargo.lock` all match the tag, runs fmt/clippy/tests,
-builds a Linux release tarball, publishes `nanonet` then `nanonet-cli` to
+dependency version and `Cargo.lock` all match the tag, runs all CI checks, builds a Linux release tarball, publishes `nanonet` then `nanonet-cli` to
 crates.io, retries CLI publish while the crates.io index updates, and creates a
 GitHub Release with the tarball and `SHA256SUMS`.
 

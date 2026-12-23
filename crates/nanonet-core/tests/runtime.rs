@@ -27,6 +27,16 @@ fn temp_root() -> PathBuf {
     dir
 }
 
+/// Skip a test whose requirements are missing, or fail it if
+/// `NANONET_TEST_NO_SKIP` is set, as in CI.
+fn skip(reason: &str) {
+    assert!(
+        std::env::var_os("NANONET_TEST_NO_SKIP").is_none(),
+        "test cannot run: {reason}"
+    );
+    eprintln!("skipping: {reason}");
+}
+
 fn small_topology(name: &str) -> Topology {
     let mut topology = Topology::new()
         .with_name(name)
@@ -210,7 +220,7 @@ fn teardown_kills_processes_running_inside_namespaces() {
 #[ignore]
 fn host_cpu_limit_is_enforced_and_cleaned_up() {
     let Some(base) = std::env::var_os("NANONET_CGROUP_DIR").map(PathBuf::from) else {
-        eprintln!("skipped: NANONET_CGROUP_DIR is not set");
+        skip("NANONET_CGROUP_DIR is not set");
         return;
     };
     let root = temp_root();
@@ -430,7 +440,7 @@ fn bandwidth_shaping_is_within_tolerance() {
             .map(|o| !o.status.success())
             .unwrap_or(true)
     {
-        eprintln!("skipping: iperf/iperf3 unavailable");
+        skip("iperf/iperf3 unavailable");
         return;
     }
     let root = temp_root();
