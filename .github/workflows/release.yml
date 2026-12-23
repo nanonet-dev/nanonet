@@ -91,6 +91,21 @@ jobs:
               if locked.get(name) != expected:
                   errors.append(f"Cargo.lock has {name} {locked.get(name)} != tag {expected}")
 
+          # The changelog section for this version becomes the release notes.
+          notes, found = [], False
+          for line in pathlib.Path("CHANGELOG.md").read_text().splitlines():
+              if line.startswith("## "):
+                  found = line.split()[1] == expected
+              elif found:
+                  notes.append(line)
+          text = "\n".join(notes).strip()
+          if not text:
+              errors.append(f"CHANGELOG.md has no section for {expected}")
+          # Relative links do not work on the release page.
+          repo = os.environ["GITHUB_REPOSITORY"]
+          text = text.replace("](docs/", f"](https://github.com/{repo}/blob/{tag}/docs/")
+          pathlib.Path(os.environ["RUNNER_TEMP"], "notes.md").write_text(text + "\n")
+
           if errors:
               sys.exit("\n".join(errors))
           print(f"release version {expected} matches both crates and Cargo.lock")
@@ -148,4 +163,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             dist/nanonet-*.tar.gz dist/SHA256SUMS \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes
+            --notes-file "$RUNNER_TEMP/notes.md"

@@ -62,7 +62,7 @@ curl -fsSL https://nanonet.dev/install.sh | sh
 Installs a prebuilt Linux release binary (x86-64 or ARM64, any distribution) to
 `/usr/local/bin`, asking for your `sudo` password if needed, so that `sudo
 nanonet` works. Without `sudo` access it falls back to `~/.local/bin`. Set
-`NANONET_INSTALL_DIR` to choose another directory, or `NANONET_VERSION=v0.1.4`
+`NANONET_INSTALL_DIR` to choose another directory, or `NANONET_VERSION=v0.1.5`
 to pin a release.
 
 ### Cargo
@@ -244,6 +244,11 @@ A starting point for Rust code is
 [`crates/nanonet-core/examples/example1.rs`](crates/nanonet-core/examples/example1.rs).
 Editor/CI validation schema:
 [`schema/nanonet-topology.schema.json`](schema/nanonet-topology.schema.json).
+
+## Project
+
+- [Changelog](CHANGELOG.md)
+- [Security policy](SECURITY.md)
 
 ## License
 

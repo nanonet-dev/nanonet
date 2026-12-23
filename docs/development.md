@@ -112,12 +112,14 @@ Each tarball is also published under its old `-linux-gnu` name, because
 1. Bump the version in `crates/nanonet-core/Cargo.toml`, the version and
    `nanonet` dependency version in `crates/nanonet-cli/Cargo.toml`, and refresh
    `Cargo.lock` (for example with `cargo check --workspace`).
-2. Commit and push the version bump to `main` and wait for CI to pass.
-3. Tag the release and push the tag:
+2. Add a `## X.Y.Z - YYYY-MM-DD` section to `CHANGELOG.md`. It becomes the text of
+   the GitHub Release, and the workflow stops without it.
+3. Commit and push both to `main` and wait for CI to pass.
+4. Tag the release and push the tag:
 
 ```bash
-git tag v0.1.4
-git push origin v0.1.4
+git tag v0.1.5
+git push origin v0.1.5
 ```
 
 ### crates.io authentication
