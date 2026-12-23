@@ -245,11 +245,6 @@ A starting point for Rust code is
 Editor/CI validation schema:
 [`schema/nanonet-topology.schema.json`](schema/nanonet-topology.schema.json).
 
-## Project
-
-- [Changelog](CHANGELOG.md)
-- [Security policy](SECURITY.md)
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
