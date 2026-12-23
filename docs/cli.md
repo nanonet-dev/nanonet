@@ -46,7 +46,7 @@ Deploys a YAML topology or built-in template and opens the interactive shell.
 | `--noecho` | Start with command echo disabled |
 | `--xterm` | Open an xterm window for every host |
 
-If `nanonet` is installed under `~/.cargo/bin` and not on root's `PATH`, run it
+If `nanonet` is installed under `~/.cargo/bin` or `~/.local/bin` and `sudo` cannot find it, run it
 as `sudo "$(command -v nanonet)" ...`.
 
 ### `nanonet exec`
@@ -57,8 +57,8 @@ state files, so deployments using custom `NANONET_NETNS_DIR` are reachable from
 another terminal:
 
 ```bash
-sudo "$(command -v nanonet)" exec h1 -- ip addr
-sudo "$(command -v nanonet)" exec h1 -- ping -c 3 10.10.0.2
+sudo nanonet exec h1 -- ip addr
+sudo nanonet exec h1 -- ping -c 3 10.10.0.2
 ```
 
 ### `nanonet list` and `nanonet clean`
@@ -104,12 +104,14 @@ Downloads the latest Linux release binary (or the tag passed with
 downloaded binary runs, and atomically replaces the currently executing
 `nanonet` executable. Requires `curl`, `tar`, and `sha256sum` or `shasum`.
 `--force` reinstalls the same version. If the binary is in a root-owned
-directory, run the command with `sudo`.
+directory such as `/usr/local/bin` (the installer default), run
+`sudo nanonet upgrade`.
 
 ### `nanonet uninstall`
 
 Removes the currently executing `nanonet` binary. It does not remove running or
-stale deployments; run `nanonet clean` before uninstalling if needed.
+stale deployments; run `nanonet clean` before uninstalling if needed. Use `sudo`
+if the binary is in a root-owned directory.
 
 ### Global `--rootless`
 

@@ -13,7 +13,8 @@ curl -fsSL https://nanonet.dev/install.sh | sh
 ```
 
 The installer supports Linux release binaries, verifies `SHA256SUMS`, and
-installs to `~/.local/bin` for regular users or `/usr/local/bin` as root.
+installs to `/usr/local/bin`, asking for your `sudo` password if needed. Without
+`sudo` access it falls back to `~/.local/bin`.
 Override the destination with `NANONET_INSTALL_DIR` or pin a release with
 `NANONET_VERSION=v0.1.3`.
 
@@ -43,8 +44,9 @@ Requirements:
 
 `nanonet validate` does not touch the kernel and does not require root.
 `nanonet doctor` checks capabilities, directories, user namespaces and optional
-tools before you deploy. Update the installed binary with `nanonet upgrade` or
-remove it with `nanonet uninstall`.
+tools before you deploy. Update the installed binary with
+`sudo nanonet upgrade` or remove it with `sudo nanonet uninstall` (omit `sudo` if
+it is in a directory you own).
 
 ## Create a topology
 
@@ -104,13 +106,15 @@ changing the kernel.
 
 ## Deploy
 
-Deployment needs root. The installer and `cargo install` place the binary in a
-user directory (`~/.local/bin` or `~/.cargo/bin`), which is often not on root's
-`PATH`:
+Deployment needs root:
 
 ```bash
-sudo "$(command -v nanonet)" up topology.yaml
+sudo nanonet up topology.yaml
 ```
+
+If `sudo` reports `nanonet: command not found`, for example after
+`cargo install`, use `sudo "$(command -v nanonet)" ...` instead. See
+[Troubleshooting](troubleshooting.md).
 
 You get an interactive shell:
 
@@ -123,7 +127,7 @@ nanonet>
 To deploy without the shell and tear down immediately:
 
 ```bash
-sudo "$(command -v nanonet)" up topology.yaml --no-repl
+sudo nanonet up topology.yaml --no-repl
 ```
 
 To deploy without root inside a user namespace:
@@ -183,24 +187,24 @@ and `torus,rows,cols`.
 
 ```bash
 # Templates and automatic tests
-sudo "$(command -v nanonet)" up --topo single,4 --test pingall
-sudo "$(command -v nanonet)" up --topo linear,3,2 --ipbase 10.20.0.0/16
+sudo nanonet up --topo single,4 --test pingall
+sudo nanonet up --topo linear,3,2 --ipbase 10.20.0.0/16
 
 # Deploy, test and tear down automatically
-sudo "$(command -v nanonet)" up topology.yaml --test pingall
-sudo "$(command -v nanonet)" up topology.yaml --test iperf
-sudo "$(command -v nanonet)" up topology.yaml --no-repl
+sudo nanonet up topology.yaml --test pingall
+sudo nanonet up topology.yaml --test iperf
+sudo nanonet up topology.yaml --no-repl
 
 # Open vSwitch with a remote controller
-sudo "$(command -v nanonet)" up --topo single,3 --switch ovs \
+sudo nanonet up --topo single,3 --switch ovs \
   --controller remote,ip=127.0.0.1,port=6653 --test pingall
 
 # IPv6 automatic addressing, sequential MACs and static ARP
-sudo "$(command -v nanonet)" up topology.yaml \
+sudo nanonet up topology.yaml \
   --ipbase6 fd00:1::/64 --mac --arp
 
 # NAT gateway connected to the first switch
-sudo "$(command -v nanonet)" up --topo single,3 --nat
+sudo nanonet up --topo single,3 --nat
 ```
 
 All `up` options are listed in the [CLI reference](cli.md).
@@ -208,8 +212,8 @@ All `up` options are listed in the [CLI reference](cli.md).
 ## Query a running host from another terminal
 
 ```bash
-sudo "$(command -v nanonet)" exec h1 -- ip addr
-sudo "$(command -v nanonet)" exec h1 -- ping -c 3 10.10.0.2
+sudo nanonet exec h1 -- ip addr
+sudo nanonet exec h1 -- ping -c 3 10.10.0.2
 ```
 
 `exec` enters the namespace with `setns` directly (it does not invoke

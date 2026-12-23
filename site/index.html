@@ -160,9 +160,10 @@
 <pre><code>curl -fsSL https://nanonet.dev/install.sh | sh</code></pre>
         <p class="muted">
           Supports Linux release binaries and verifies <code>SHA256SUMS</code>. Installs to
-          <code>~/.local/bin</code> for regular users or <code>/usr/local/bin</code> as root; use
+          <code>/usr/local/bin</code>, asking for your <code>sudo</code> password if needed, or to
+          <code>~/.local/bin</code> without <code>sudo</code> access; use
           <code>NANONET_INSTALL_DIR</code> or <code>NANONET_VERSION</code> to override. When the
-          binary is in a user directory, run root deployments with
+          binary is in a user directory (such as after <code>cargo install</code>), run root deployments with
           <code>sudo "$(command -v nanonet)" ...</code> because <code>sudo</code> resets
           <code>PATH</code>.
         </p>
@@ -221,16 +222,16 @@ links:
 <pre><code>nanonet validate topology.yaml
 
 # Standard deployment
-sudo "$(command -v nanonet)" up topology.yaml
-sudo "$(command -v nanonet)" up topology.yaml --test pingall
-sudo "$(command -v nanonet)" up topology.yaml --test iperf
-sudo "$(command -v nanonet)" up topology.yaml --no-repl
+sudo nanonet up topology.yaml
+sudo nanonet up topology.yaml --test pingall
+sudo nanonet up topology.yaml --test iperf
+sudo nanonet up topology.yaml --no-repl
 
 # Unprivileged user and network namespaces
 nanonet --rootless up topology.yaml --test pingall
 
 # Run a command in a deployed host from another terminal
-sudo "$(command -v nanonet)" exec h1 -- ip addr</code></pre>
+sudo nanonet exec h1 -- ip addr</code></pre>
 
         <h3>Interactive REPL</h3>
 <pre><code>nanonet&gt; nodes
@@ -252,21 +253,21 @@ nanonet&gt; exit</code></pre>
 
         <h3>Built-in templates and flags</h3>
 <pre><code># Templates: single,n  reversed,n  linear,k[,n]  tree,depth,fanout  torus,rows,cols
-sudo "$(command -v nanonet)" up --topo single,4 --test pingall
-sudo "$(command -v nanonet)" up --topo linear,3,2 --ipbase 10.20.0.0/16
-sudo "$(command -v nanonet)" up --topo tree,2,2 --test iperf
+sudo nanonet up --topo single,4 --test pingall
+sudo nanonet up --topo linear,3,2 --ipbase 10.20.0.0/16
+sudo nanonet up --topo tree,2,2 --test iperf
 
 # Addressing and link defaults
-sudo "$(command -v nanonet)" up --topo single,3 \
+sudo nanonet up --topo single,3 \
   --mac --arp --prefixlen 24 --link bw=100,delay=2ms,rev_delay=10ms,loss=0.5</code></pre>
 
         <h3>Open vSwitch, VLANs and controllers</h3>
 <pre><code># Requires a running ovsdb-server and ovs-vswitchd
-sudo "$(command -v nanonet)" up examples/openvswitch.yaml \
+sudo nanonet up examples/openvswitch.yaml \
   --controller remote,ip=127.0.0.1,port=6653 --test pingall
 
 # Spawn a controller command instead
-sudo "$(command -v nanonet)" up examples/openvswitch.yaml \
+sudo nanonet up examples/openvswitch.yaml \
   --controller "cmd=/path/to/controller,ip=127.0.0.1,port=6653"
 
 # Configure OVS ports from the shell (native OVSDB transactions)
@@ -283,11 +284,11 @@ nanonet&gt; dpctl dump-ports</code></pre>
 
         <h3>NAT, IPv6 and static ARP</h3>
 <pre><code># adds nat0, sets missing host gateways, routes and forwarding
-sudo "$(command -v nanonet)" up --topo single,3 --nat \
+sudo nanonet up --topo single,3 --nat \
   --ipbase 10.10.0.0/24 --prefixlen 24
 
 # dual-stack auto-allocation + sequential MACs + static ARP/NDP
-sudo "$(command -v nanonet)" up examples/ipv6_arp.yaml --mac --arp</code></pre>
+sudo nanonet up examples/ipv6_arp.yaml --mac --arp</code></pre>
 
         <h3>Rust library</h3>
 <pre><code>use std::time::Duration;
@@ -351,7 +352,7 @@ checks:
         </p>
 
         <h3>HTTP/JSON daemon</h3>
-<pre><code>sudo "$(command -v nanonet)" serve --listen 127.0.0.1:8080
+<pre><code>sudo nanonet serve --listen 127.0.0.1:8080
 
 curl -sS -X POST http://127.0.0.1:8080/labs \
   -H 'Content-Type: application/yaml' \

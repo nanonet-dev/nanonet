@@ -59,8 +59,9 @@ links are veth pairs shaped with HTB and netem. Deployment is performed through
 curl -fsSL https://nanonet.dev/install.sh | sh
 ```
 
-Installs a prebuilt Linux release binary to `~/.local/bin` for regular users or
-`/usr/local/bin` as root. Set `NANONET_INSTALL_DIR` to choose another directory,
+Installs a prebuilt Linux release binary to `/usr/local/bin`, asking for your
+`sudo` password if needed, so that `sudo nanonet` works. Without `sudo` access
+it falls back to `~/.local/bin`. Set `NANONET_INSTALL_DIR` to choose another directory,
 or `NANONET_VERSION=v0.1.3` to pin a release.
 
 ### Cargo
@@ -121,13 +122,13 @@ Validate safely, then deploy:
 nanonet validate topology.yaml
 
 # Deploy, test all host pairs and tear down
-sudo "$(command -v nanonet)" up topology.yaml --test pingall
+sudo nanonet up topology.yaml --test pingall
 
 # Open the interactive shell (teardown happens on exit)
-sudo "$(command -v nanonet)" up topology.yaml
+sudo nanonet up topology.yaml
 
 # Deploy and immediately tear down
-sudo "$(command -v nanonet)" up topology.yaml --no-repl
+sudo nanonet up topology.yaml --no-repl
 ```
 
 On kernels with unprivileged user and network namespaces, omit `sudo` and use:
@@ -136,9 +137,9 @@ On kernels with unprivileged user and network namespaces, omit `sudo` and use:
 nanonet --rootless up topology.yaml --test pingall
 ```
 
-If `nanonet` lives in a user directory such as `~/.local/bin` or `~/.cargo/bin`,
-it is often not on root's `PATH`; that is why the examples use
-`sudo "$(command -v nanonet)"`.
+If `nanonet` lives in a user directory such as `~/.cargo/bin` (`cargo install`)
+or `~/.local/bin`, `sudo` usually cannot find it; run
+`sudo "$(command -v nanonet)" ...` instead.
 
 ## Experiments and automation
 
@@ -155,10 +156,10 @@ plane:
 
 ```bash
 # Run a command inside a host namespace of an active deployment
-sudo "$(command -v nanonet)" exec h1 -- ip addr
+sudo nanonet exec h1 -- ip addr
 
 # Start the HTTP/JSON daemon (see docs/daemon.md)
-sudo "$(command -v nanonet)" serve --listen 127.0.0.1:8080
+sudo nanonet serve --listen 127.0.0.1:8080
 ```
 
 Inside the interactive shell:

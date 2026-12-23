@@ -7,11 +7,13 @@
 # Environment overrides:
 #   NANONET_VERSION      Release tag to install (default: latest release)
 #   NANONET_INSTALL_DIR  Directory to install the binary into
-#                        (default: ~/.local/bin, or /usr/local/bin as root)
+#                        (default: /usr/local/bin, using sudo if needed;
+#                        ~/.local/bin if sudo is unavailable)
 
 set -eu
 
 REPO="nanonet-dev/nanonet"
+SYSTEM_DIR="/usr/local/bin"
 
 fail() {
     printf 'nanonet installer: %s\n' "$*" >&2
@@ -95,21 +97,41 @@ actual="$(hash_file "$tmp/$ASSET")"
 tar -xzf "$tmp/$ASSET" -C "$tmp" || fail "could not extract $ASSET"
 [ -f "$tmp/nanonet" ] || fail "release archive did not contain a nanonet binary"
 
+# Copy the binary into directory $1, optionally through the command in $2.
+# stdin is detached because it may be the pipe this script is being read from;
+# sudo prompts on the terminal directly.
+place() {
+    $2 mkdir -p "$1" </dev/null || return 1
+    if command -v install >/dev/null 2>&1; then
+        $2 install -m 0755 "$tmp/nanonet" "$1/nanonet" </dev/null
+    else
+        $2 cp "$tmp/nanonet" "$1/nanonet" </dev/null \
+            && $2 chmod 0755 "$1/nanonet" </dev/null
+    fi
+}
+
 if [ -n "${NANONET_INSTALL_DIR:-}" ]; then
     install_dir="$NANONET_INSTALL_DIR"
-elif [ "$(id -u)" -eq 0 ]; then
-    install_dir="/usr/local/bin"
+    place "$install_dir" "" || fail "could not install nanonet into $install_dir"
+elif [ "$(id -u)" -eq 0 ] || [ -w "$SYSTEM_DIR" ]; then
+    install_dir="$SYSTEM_DIR"
+    place "$install_dir" "" || fail "could not install nanonet into $install_dir"
 else
-    [ -n "${HOME:-}" ] || fail "HOME is not set; set NANONET_INSTALL_DIR"
-    install_dir="$HOME/.local/bin"
-fi
-
-mkdir -p "$install_dir" || fail "could not create $install_dir"
-if command -v install >/dev/null 2>&1; then
-    install -m 0755 "$tmp/nanonet" "$install_dir/nanonet" || fail "could not install nanonet into $install_dir"
-else
-    cp "$tmp/nanonet" "$install_dir/nanonet" || fail "could not install nanonet into $install_dir"
-    chmod 0755 "$install_dir/nanonet" || fail "could not mark $install_dir/nanonet executable"
+    install_dir="$SYSTEM_DIR"
+    installed=""
+    if command -v sudo >/dev/null 2>&1; then
+        printf 'Installing to %s with sudo (you may be asked for your password)...\n' "$SYSTEM_DIR"
+        if place "$install_dir" sudo; then
+            installed=1
+        fi
+    fi
+    if [ -z "$installed" ]; then
+        [ -n "${HOME:-}" ] || fail "HOME is not set; set NANONET_INSTALL_DIR"
+        install_dir="$HOME/.local/bin"
+        printf 'Could not install to %s with sudo; using %s instead.\n' "$SYSTEM_DIR" "$install_dir"
+        printf 'Plain "sudo nanonet" may not find it there; use the full path shown below.\n'
+        place "$install_dir" "" || fail "could not install nanonet into $install_dir"
+    fi
 fi
 
 if ! "$install_dir/nanonet" --version >/dev/null 2>&1; then
@@ -126,8 +148,22 @@ case ":${PATH:-}:" in
         ;;
 esac
 
+# Another copy earlier on PATH would run instead of the one just installed.
+found="$(command -v nanonet 2>/dev/null || true)"
+if [ -n "$found" ] && [ "$found" != "$install_dir/nanonet" ]; then
+    printf '\nWarning: %s comes first on your PATH and will run instead of\n' "$found"
+    printf '%s/nanonet. If you no longer need it, remove it:\n' "$install_dir"
+    printf '  rm "%s"\n' "$found"
+fi
+
+if [ "$install_dir" = "$SYSTEM_DIR" ]; then
+    root_cmd="sudo nanonet"
+else
+    root_cmd="sudo \"$install_dir/nanonet\""
+fi
+
 printf '\nNext steps:\n'
 printf '  nanonet doctor\n'
 printf '  nanonet validate topology.yaml\n'
-printf '  sudo "%s/nanonet" up topology.yaml\n' "$install_dir"
+printf '  %s up topology.yaml\n' "$root_cmd"
 printf '  nanonet --rootless up topology.yaml    # if user namespaces are enabled\n'

@@ -2,19 +2,27 @@
 
 ## `sudo: nanonet: command not found`
 
-Both the installer (`~/.local/bin`) and `cargo install` (`~/.cargo/bin`) put
-the binary in a user directory that `sudo` normally removes from `PATH`. Invoke
-the path resolved by your user's shell:
+`sudo` normally replaces `PATH` with its own `secure_path`, which excludes user
+directories. This affects `cargo install` (`~/.cargo/bin`) and copies in
+`~/.local/bin`, used by older installer versions and when `sudo` is unavailable.
+Some distributions also leave `/usr/local/bin` out of `secure_path`. Invoke the
+path resolved by your user's shell:
 
 ```bash
 sudo "$(command -v nanonet)" up topology.yaml
 ```
 
-Alternatively, install a system-wide copy in `/usr/local/bin`:
+Alternatively, move the binary to `/usr/local/bin`. For a copy in
+`~/.local/bin`:
 
 ```bash
-sudo install -m 0755 "$(command -v nanonet)" /usr/local/bin/nanonet
+sudo install -m 0755 ~/.local/bin/nanonet /usr/local/bin/nanonet
+rm ~/.local/bin/nanonet
+hash -r
 ```
+
+Removing the old copy matters: it could otherwise run instead of the new one
+when you are not using `sudo`.
 
 Then `sudo nanonet up topology.yaml` works directly, as does
 `sudo nanonet upgrade`.
@@ -44,8 +52,8 @@ sudo env NANONET_NETNS_DIR=/run/netns NANONET_RUN_DIR=/run/nanonet nanonet up to
 ## `namespace 'h1' already exists` or stale resources
 
 ```bash
-sudo "$(command -v nanonet)" list
-sudo "$(command -v nanonet)" clean
+sudo nanonet list
+sudo nanonet clean
 ```
 
 `clean` skips topologies whose owning process is still alive unless `--force`
