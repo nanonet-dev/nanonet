@@ -168,6 +168,7 @@ Inside the interactive shell:
 nanonet> nodes
 nanonet> pingall
 nanonet> h1 ping -c 3 10.10.0.2
+nanonet> h1 bash              # shell inside h1; `exit` returns here
 nanonet> link h1 s1 delay=5ms,rev_delay=25ms,loss=1
 nanonet> link h1 s1 clear
 nanonet> stats

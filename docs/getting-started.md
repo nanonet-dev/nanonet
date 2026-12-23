@@ -170,6 +170,7 @@ nanonet> wait
 nanonet> stats
 nanonet> dumpNodeConnections
 nanonet> h1 ip addr
+nanonet> h1 bash              # shell inside h1; `exit` returns here
 nanonet> ovs-vsctl show
 nanonet> exit
 ```
@@ -177,8 +178,9 @@ nanonet> exit
 Leaving the shell tears the topology down and removes namespaces, bridges,
 veths and state files. Host commands are interpreted with `/bin/sh -c` inside
 the host namespace, so pipes, redirection and shell syntax work. There is no
-persistent shell per host. See the [CLI & shell reference](cli.md) for all
-commands.
+persistent shell per host, but `h1 bash` opens one in the same terminal; see
+[Open a shell inside a host](cli.md#open-a-shell-inside-a-host). See the
+[CLI & shell reference](cli.md) for all commands.
 
 ## Templates and one-shot tests
 

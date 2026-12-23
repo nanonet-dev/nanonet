@@ -207,8 +207,40 @@ Ctrl-C stops the current command and returns to the prompt; the topology,
 background commands, terminals and spawned controllers keep running. When input
 is not a terminal (for example a piped script), Ctrl-C tears down and exits.
 
-Leaving the shell tears down the topology and removes namespaces, bridges,
-veths, OVS bridges, controllers and state files.
+Leaving the nanonet shell tears down the topology and removes namespaces,
+bridges, veths, OVS bridges, controllers and state files.
+
+### Open a shell inside a host
+
+Run a shell as the host command to work inside a host in the same terminal,
+without opening an `xterm` window:
+
+```text
+nanonet> h1 bash
+# hostname -I
+10.10.0.1
+# exit
+nanonet>
+```
+
+`exit` returns to nanonet with the topology still running. The shell shows its
+usual prompt; to see which host you are in, set one:
+
+```text
+nanonet> h1 PS1='h1# ' bash --norc
+h1#
+```
+
+To have shells in several hosts at once, leave nanonet running and use `exec`
+from other terminals:
+
+```bash
+sudo nanonet exec h1 -- bash
+```
+
+Only the network and `/etc/hosts` are specific to the host. Files, users and
+processes are those of your machine, so with `sudo` the shell is a root shell on
+your real filesystem.
 
 ## Environment overrides
 

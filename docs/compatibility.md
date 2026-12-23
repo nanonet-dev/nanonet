@@ -81,6 +81,7 @@ This document tracks nanonet feature coverage.
 | `pingall`, `pingallfull`, `pingpair` | Supported | |
 | `iperf`, `iperfudp` | Supported | Uses `iperf` or falls back to `iperf3` |
 | `sendCmd`, `pollOutput`, `wait` | Supported | |
+| Host shell in the same terminal | Supported | `h1 bash` |
 | `xterm`, `gterm` | Supported | Requires `xterm` |
 | `tcpdump` | Supported | Requires `tcpdump` |
 | `waitListening` | Supported | Uses bash `/dev/tcp` probe |
