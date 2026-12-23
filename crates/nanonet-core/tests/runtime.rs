@@ -205,6 +205,69 @@ fn teardown_kills_processes_running_inside_namespaces() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// Needs a delegated cgroup; see "CPU limits" in docs/operations.md.
+#[test]
+#[ignore]
+fn host_cpu_limit_is_enforced_and_cleaned_up() {
+    let Some(base) = std::env::var_os("NANONET_CGROUP_DIR").map(PathBuf::from) else {
+        eprintln!("skipped: NANONET_CGROUP_DIR is not set");
+        return;
+    };
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let mut topology = small_topology("cpu-limit");
+    assert!(topology.set_host_cpu("t1h1", 0.2));
+    let runtime = Runtime::deploy(topology).unwrap();
+    let cgroup_of = |host: &str| {
+        let output = runtime
+            .host(host)
+            .unwrap()
+            .output_shell("cat /proc/self/cgroup")
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(cgroup_of("t1h1").trim().ends_with("/host-t1h1"));
+    assert!(!cgroup_of("t1h2").contains("/host-"));
+
+    let labs: Vec<PathBuf> = fs::read_dir(&base)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.join("host-t1h1").is_dir())
+        .collect();
+    assert_eq!(labs.len(), 1);
+    let host_cgroup = labs[0].join("host-t1h1");
+    let usage = || -> u64 {
+        fs::read_to_string(host_cgroup.join("cpu.stat"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("usage_usec "))
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+
+    // The limit covers all of a host's processes together: two busy loops
+    // would use about 4 s of CPU time without it, and get about 0.4 s with it.
+    let before = usage();
+    let busy = "timeout 2 sh -c 'while :; do :; done'";
+    let host = runtime.host("t1h1").unwrap();
+    host.run_shell(&format!("{busy} & {busy}; wait")).unwrap();
+    let used = usage() - before;
+    assert!((200_000..800_000).contains(&used), "used {used} us");
+
+    // A process that left the host's network namespace is still cleaned up.
+    host.run_shell("unshare -n sleep 300 >/dev/null 2>&1 &")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    drop(runtime);
+    assert!(!labs[0].exists(), "cgroup survived teardown");
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 #[ignore]
 fn sequential_macs_static_arp_and_gateway_are_configured() {

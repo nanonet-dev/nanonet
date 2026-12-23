@@ -7,6 +7,7 @@ use crate::config::{HostConfig, LinkConfig, LinkParams, SwitchConfig, SwitchType
 use crate::error::{Error, Result};
 use crate::topology::Topology;
 
+mod cgroup;
 mod controller;
 pub mod exec;
 mod host;
@@ -94,6 +95,7 @@ pub struct Runtime {
     links: Vec<Link>,
     netlinks: NetlinkPool,
     netns_dir: Option<PathBuf>,
+    cgroup: Option<PathBuf>,
     state_path: Option<std::path::PathBuf>,
     cleaned: bool,
 }
@@ -121,6 +123,7 @@ impl Runtime {
             links: Vec::new(),
             netlinks: NetlinkPool::new(),
             netns_dir: None,
+            cgroup: None,
             state_path: None,
             cleaned: false,
         };
@@ -138,6 +141,9 @@ impl Runtime {
         let link_configs: Vec<LinkConfig> = self.topology.links().to_vec();
         let scope = LabScope::new(self.topology.name());
         self.netns_dir = Some(scope.netns_dir().to_path_buf());
+        if host_configs.iter().any(|h| h.cpu().is_some()) {
+            self.cgroup = Some(cgroup::lab_path(scope.netns_dir()));
+        }
 
         // Record intended names before touching the kernel. If the process is
         // killed mid-deployment, `nanonet clean` can still find the resources.
@@ -152,6 +158,7 @@ impl Runtime {
             Vec::new(),
         );
         provisional.netns_dir = scope.netns_dir().display().to_string();
+        provisional.cgroup = self.cgroup.clone();
         provisional.ovs_bridges = switch_configs
             .iter()
             .filter(|s| matches!(s.switch_type(), SwitchType::OpenvSwitch { .. }))
@@ -172,6 +179,9 @@ impl Runtime {
             self.hosts.push(host);
         }
         hosts::write(scope.netns_dir(), &host_configs)?;
+        if let Some(cgroup) = &self.cgroup {
+            cgroup::create(cgroup, scope.netns_dir(), &host_configs)?;
+        }
 
         for (config, kernel_name) in switch_configs.iter().zip(bridge_kernel_names.iter()) {
             let target = config
@@ -397,6 +407,7 @@ impl Runtime {
             self.links.iter().map(Link::describe).collect(),
         );
         state.netns_dir = scope.netns_dir().display().to_string();
+        state.cgroup = self.cgroup.clone();
         state.ovs_bridges = self
             .bridges
             .iter()
@@ -1034,6 +1045,11 @@ impl Runtime {
             if let Err(e) = host.delete() {
                 tracing::warn!("failed to delete host '{}': {e}", host.name());
             }
+        }
+        if let Some(path) = self.cgroup.take()
+            && let Err(e) = cgroup::remove(&path)
+        {
+            tracing::warn!("failed to remove host cgroups: {e}");
         }
         for bridge in &self.bridges {
             if let Err(e) = bridge.delete() {

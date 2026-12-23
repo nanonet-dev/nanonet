@@ -30,7 +30,7 @@ This document tracks nanonet feature coverage.
 | Node names in host commands | Supported | `h1 ping h2`; private `/etc/hosts` per command |
 | Background commands, output polling | Supported | `sendCmd`, `pollOutput`, `wait` |
 | Host `popen` | Supported | Rust `Host::spawn_program` |
-| Host CPU limits (`CPULimitedHost`) | Not implemented | |
+| Host CPU limits | Supported | `cpu` field; needs cgroup v2 and root or a delegated cgroup. CPU pinning is not implemented |
 | `privateDirs` / host mounts | Not implemented | |
 | Linux bridge switch | Supported | Default backend |
 | Open vSwitch switch | Supported | Native OVSDB JSON-RPC |

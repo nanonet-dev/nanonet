@@ -32,6 +32,9 @@ pub struct State {
     pub nat_root_iface: Option<String>,
     #[serde(default)]
     pub previous_ip_forward: Option<String>,
+    /// Cgroup holding the lab's CPU-limited hosts.
+    #[serde(default)]
+    pub cgroup: Option<PathBuf>,
     pub links: Vec<String>,
 }
 
@@ -49,6 +52,7 @@ impl State {
             ovs_bridges: Vec::new(),
             nat_root_iface: None,
             previous_ip_forward: None,
+            cgroup: None,
             links,
         }
     }
@@ -152,6 +156,12 @@ pub fn cleanup(state: &State) -> Vec<String> {
         if let Err(e) = Namespace::at(&state.netns_dir, host).delete() {
             errors.push(format!("namespace '{host}': {e}"));
         }
+    }
+
+    if let Some(cgroup) = &state.cgroup
+        && let Err(e) = super::cgroup::remove(cgroup)
+    {
+        errors.push(e.to_string());
     }
 
     if let Some(iface) = &state.nat_root_iface

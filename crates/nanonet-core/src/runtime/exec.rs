@@ -1,6 +1,6 @@
 use std::ffi::{CStr, CString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::CommandExt;
@@ -8,6 +8,7 @@ use std::process::{Command, ExitStatus};
 
 use crate::error::{Error, Result};
 
+use super::cgroup;
 use super::hosts;
 use super::namespace::Namespace;
 
@@ -17,6 +18,8 @@ use super::namespace::Namespace;
 /// namespace where that file covers `/etc/hosts`, so node names resolve. The
 /// machine's own `/etc/hosts` is never modified.
 ///
+/// Hosts with a CPU limit also place the command in their cgroup.
+///
 /// The returned file descriptor must stay alive until the child has been
 /// spawned. Only raw syscalls run in `pre_exec`; no allocation occurs there.
 pub(crate) fn attach_namespace(process: &mut Command, namespace: &Namespace) -> Result<File> {
@@ -25,8 +28,13 @@ pub(crate) fn attach_namespace(process: &mut Command, namespace: &Namespace) -> 
     let hosts_file = hosts::path_for(namespace)
         .filter(|path| path.is_file())
         .and_then(|path| CString::new(path.into_os_string().into_vec()).ok());
+    let mut cgroup_procs = cgroup::open_procs(namespace)?;
     unsafe {
         process.pre_exec(move || {
+            if let Some(procs) = &mut cgroup_procs {
+                // "0" moves the calling process.
+                procs.write_all(b"0")?;
+            }
             if libc::setns(ns_fd, libc::CLONE_NEWNET) == -1 {
                 return Err(io::Error::last_os_error());
             }

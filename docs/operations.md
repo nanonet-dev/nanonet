@@ -30,6 +30,43 @@ namespaces enabled. Not every feature is available in a user namespace:
 external OVS daemons and root-namespace NAT/forwarding may need real
 privileges.
 
+## CPU limits
+
+`cpu` on a host caps the CPU time of all its processes together, so one busy
+host cannot starve the others:
+
+```yaml
+nodes:
+  - name: h1
+    ip: 10.0.0.1
+    cpu: 0.5    # half of one CPU
+```
+
+- The unit is CPUs, not a fraction of the whole machine as in Mininet.
+- Limits also apply to commands started with `nanonet exec`.
+- The limit is a quota per 100 ms. A host that uses it up pauses until the next
+  period, which shows up as latency spikes of up to about 100 ms.
+- Limits do not reserve CPU: keep the sum below what the machine has. Packet
+  forwarding done by the kernel is not reliably charged to the host.
+
+With root, nanonet uses `/sys/fs/cgroup/nanonet`, which stays (empty) after
+teardown. Without the required access, deployment fails instead of running the
+host unlimited.
+
+`--rootless` needs a cgroup delegated to your user. With systemd:
+
+```bash
+systemd-run --user --scope -p Delegate=yes sh -c '
+  cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+  mkdir "$cg/main" && echo $$ > "$cg/main/cgroup.procs"
+  export NANONET_CGROUP_DIR="$cg"
+  exec "$@"' sh nanonet --rootless up topology.yaml
+```
+
+The shell first moves itself to `main` because a cgroup that contains processes
+cannot pass controllers on to its children. The same applies in containers:
+point `NANONET_CGROUP_DIR` at a writable cgroup without processes of its own.
+
 ## Container image
 
 A multi-stage `Dockerfile` builds the release binary and runs it on Debian slim

@@ -102,6 +102,9 @@ installed.
   configuration, additional interface addresses, command execution and
   background processes via `setns`, terminal/program spawning, TCP port
   readiness polling, ping statistics and interface counters.
+- `runtime/cgroup.rs` — one cgroup v2 group per CPU-limited host. Commands join
+  it between `fork` and `exec`; an index file in the lab namespace directory lets
+  `nanonet exec` find it from another process.
 - `runtime/switch.rs` — unified `Switch` abstraction with
   `SwitchKind::LinuxBridge` and `SwitchKind::OpenVSwitch`, including OVS port
   VLAN tag/trunk config and user-facing vs kernel names.

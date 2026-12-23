@@ -90,7 +90,7 @@ idempotent.
   `.with_controller()`, `.with_nat()`.
 - Nodes: `.add_host()`, `.add_host_auto()`, `.add_switch()`,
   `.set_host_gateway()`, `.set_host_mac()`, `.set_host_ipv6()`,
-  `.set_host_forwarding()`, `.set_link_vlan()`.
+  `.set_host_forwarding()`, `.set_host_cpu()`, `.set_link_vlan()`.
 - Links: `.connect()`, `.connect_with_params()`, `.connect_directional()`,
   `.override_switch_type()`, `.override_link_params()`.
 - Templates: `.from_template("linear,3,2", SwitchType::LinuxBridge)` or

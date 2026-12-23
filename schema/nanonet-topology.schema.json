@@ -34,6 +34,7 @@
         "gateway": { "type": "string" },
         "mac": { "type": "string" },
         "forwarding": { "type": "boolean", "description": "Enable IPv4/IPv6 forwarding (router mode)" },
+        "cpu": { "type": "number", "minimum": 0.01, "maximum": 4096, "description": "CPU limit for all of the host's processes, in CPUs (0.5 is half of one CPU)" },
         "switch_type": { "enum": ["LinuxBridge", "OpenvSwitch", "linux_bridge", "openvswitch", "ovs"] },
         "controller": { "type": "string", "description": "Controller spec for this switch (Open vSwitch only)" },
         "dpid": {

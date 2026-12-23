@@ -14,6 +14,10 @@ use crate::error::{Error, Result};
 
 pub mod templates;
 
+/// Smallest quota the kernel accepts for the 100 ms period in use.
+const MIN_HOST_CPU: f64 = 0.01;
+const MAX_HOST_CPU: f64 = 4096.0;
+
 /// A declarative network topology.
 ///
 /// The builder is intentionally infallible so it remains pleasant to chain.
@@ -174,6 +178,17 @@ impl Topology {
     pub fn set_host_forwarding(&mut self, name: &str, forwarding: bool) -> bool {
         if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
             host.set_forwarding(forwarding);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Limit the total CPU time of a host's processes, in CPUs (`0.5` is half
+    /// of one CPU). Requires cgroup v2.
+    pub fn set_host_cpu(&mut self, name: &str, cpu: f64) -> bool {
+        if let Some(host) = self.hosts.iter_mut().find(|host| host.name() == name) {
+            host.set_cpu(cpu);
             true
         } else {
             false
@@ -488,6 +503,9 @@ impl Topology {
                     if let Some(forwarding) = node.forwarding {
                         host.set_forwarding(forwarding);
                     }
+                    if let Some(cpu) = node.cpu {
+                        host.set_cpu(cpu);
+                    }
                 }
             } else if kind.eq_ignore_ascii_case("switch") {
                 let switch_type = match node
@@ -644,6 +662,14 @@ impl Topology {
                         host.subnet_mask6()
                     )));
                 }
+            }
+            if let Some(cpu) = host.cpu()
+                && !(MIN_HOST_CPU..=MAX_HOST_CPU).contains(&cpu)
+            {
+                return Err(Error::Topology(format!(
+                    "host '{}' has invalid cpu limit {cpu} (expected {MIN_HOST_CPU}-{MAX_HOST_CPU} CPUs)",
+                    host.name()
+                )));
             }
         }
 
@@ -1058,6 +1084,7 @@ struct FileNode {
     gateway: Option<String>,
     mac: Option<String>,
     forwarding: Option<bool>,
+    cpu: Option<f64>,
     switch_type: Option<String>,
     controller: Option<String>,
     dpid: Option<FileDpid>,
@@ -1386,8 +1413,12 @@ pub fn parse_duration(value: &str) -> Result<Duration> {
 impl fmt::Display for HostConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.ip() {
-            Some(ip) => write!(f, "{} {ip}/{}", self.name(), self.subnet_mask()),
-            None => write!(f, "{} (no address)", self.name()),
+            Some(ip) => write!(f, "{} {ip}/{}", self.name(), self.subnet_mask())?,
+            None => write!(f, "{} (no address)", self.name())?,
+        }
+        match self.cpu() {
+            Some(cpu) => write!(f, " (cpu {cpu})"),
+            None => Ok(()),
         }
     }
 }
@@ -1804,6 +1835,25 @@ links:
         let link = &topo.links()[0];
         assert_eq!(link.vlan_tag(), Some(10));
         assert_eq!(link.vlan_trunks(), &[10, 20]);
+    }
+
+    #[test]
+    fn yaml_parses_host_cpu_limit() {
+        let yaml = "nodes:\n  - name: h1\n    ip: 10.9.0.1\n    cpu: 0.5\n  - name: h2\n";
+        let topo = Topology::from_yaml_str(yaml).unwrap().build().unwrap();
+        assert_eq!(topo.hosts()[0].cpu(), Some(0.5));
+        assert_eq!(topo.hosts()[0].to_string(), "h1 10.9.0.1/8 (cpu 0.5)");
+        assert_eq!(topo.hosts()[1].cpu(), None);
+    }
+
+    #[test]
+    fn rejects_invalid_host_cpu_limits() {
+        for cpu in [0.0, -1.0, 0.001, 1e9, f64::NAN, f64::INFINITY] {
+            let mut topo = Topology::new().add_host("h1", "10.9.0.1", 24);
+            assert!(topo.set_host_cpu("h1", cpu));
+            let error = topo.build().unwrap_err().to_string();
+            assert!(error.contains("invalid cpu limit"), "{cpu}: {error}");
+        }
     }
 
     #[test]

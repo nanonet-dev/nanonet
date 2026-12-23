@@ -48,10 +48,16 @@ installed. The ignored runtime suite measures shaping accuracy, forwarding,
 static ARP/MAC, NAT, teardown cleanup, concurrent lab isolation and router
 forwarding.
 
+The CPU limit test is skipped unless `NANONET_CGROUP_DIR` is set. To run it, use
+the delegated-cgroup command from [CPU limits](operations.md#cpu-limits) with
+`unshare -Urmn cargo test -p nanonet --test runtime -- --ignored host_cpu`.
+
 ## Environment overrides
 
 - `NANONET_NETNS_DIR` — base namespace directory (default `/run/netns`)
 - `NANONET_RUN_DIR` — state directory (default `/run/nanonet`)
+- `NANONET_CGROUP_DIR` — existing cgroup v2 directory for host CPU limits
+  (default `/sys/fs/cgroup/nanonet`, created on demand)
 - `NANONET_OVS_DB_SOCK` — OVSDB socket path
 - `NANONET_ROOTLESS` — internal marker set by `--rootless`
 - `RUST_LOG` — tracing filter

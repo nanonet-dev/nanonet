@@ -87,6 +87,7 @@ pub fn remove_netns_dir(path: &Path) {
         return;
     }
     super::hosts::remove(path);
+    super::cgroup::remove_index(path);
     let _ = std::fs::remove_dir(path);
 }
 

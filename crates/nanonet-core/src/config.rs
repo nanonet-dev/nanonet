@@ -129,6 +129,7 @@ pub struct HostConfig {
     gateway: Option<IpAddr>,
     mac: Option<[u8; 6]>,
     forwarding: bool,
+    cpu: Option<f64>,
 }
 
 impl HostConfig {
@@ -142,6 +143,7 @@ impl HostConfig {
             gateway: None,
             mac: None,
             forwarding: false,
+            cpu: None,
         }
     }
 
@@ -204,6 +206,15 @@ impl HostConfig {
 
     pub fn set_forwarding(&mut self, forwarding: bool) {
         self.forwarding = forwarding;
+    }
+
+    /// CPU limit in CPUs (`0.5` is half of one CPU), or `None` if unlimited.
+    pub fn cpu(&self) -> Option<f64> {
+        self.cpu
+    }
+
+    pub fn set_cpu(&mut self, cpu: f64) {
+        self.cpu = Some(cpu);
     }
 }
 
