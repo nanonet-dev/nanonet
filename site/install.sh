@@ -39,8 +39,6 @@ case "$(uname -m)" in
     *) fail "unsupported architecture: $(uname -m)" ;;
 esac
 
-TARGET="${ARCH}-unknown-linux-gnu"
-
 if command -v sha256sum >/dev/null 2>&1; then
     hash_file() { sha256sum "$1" | awk '{print $1}'; }
 elif command -v shasum >/dev/null 2>&1; then
@@ -68,28 +66,35 @@ resolve_version() {
 }
 
 TAG="$(resolve_version)" || fail "could not determine the latest release version"
-ASSET="nanonet-${TAG}-${TARGET}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nanonet-install.XXXXXX")" || fail "could not create temporary directory"
 trap 'rm -rf "$tmp"' 0
 trap 'exit 1' HUP INT TERM
 
-printf 'Downloading nanonet %s (%s)...\n' "$TAG" "$TARGET"
-curl -fsSL --retry 3 -o "$tmp/$ASSET" "$BASE_URL/$ASSET" \
-    || fail "could not download $ASSET (prebuilt binaries may not be available for $TARGET in $TAG)"
+printf 'Downloading nanonet %s (%s)...\n' "$TAG" "$ARCH"
 curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$BASE_URL/SHA256SUMS" \
     || fail "could not download SHA256SUMS"
 
-expected="$(awk -v file="$ASSET" '
-    {
-        name = $2
-        sub(/^\*/, "", name)
-        sub(/^.*\//, "", name)
-        if (name == file) { print $1; exit }
-    }
-' "$tmp/SHA256SUMS")"
-[ -n "$expected" ] || fail "$ASSET is not listed in SHA256SUMS"
+# Releases up to 0.1.4 only have a glibc build (gnu); later ones have a static
+# build (musl) that runs on every distribution.
+expected=""
+for libc in musl gnu; do
+    ASSET="nanonet-${TAG}-${ARCH}-unknown-linux-${libc}.tar.gz"
+    expected="$(awk -v file="$ASSET" '
+        {
+            name = $2
+            sub(/^\*/, "", name)
+            sub(/^.*\//, "", name)
+            if (name == file) { print $1; exit }
+        }
+    ' "$tmp/SHA256SUMS")"
+    [ -z "$expected" ] || break
+done
+[ -n "$expected" ] || fail "$TAG has no prebuilt binary for $ARCH"
+
+curl -fsSL --retry 3 -o "$tmp/$ASSET" "$BASE_URL/$ASSET" \
+    || fail "could not download $ASSET"
 
 actual="$(hash_file "$tmp/$ASSET")"
 [ "$actual" = "$expected" ] || fail "checksum verification failed for $ASSET"

@@ -79,14 +79,16 @@ See [Benchmarks & isolation](benchmarks.md).
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, on
+x86-64 and ARM64:
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. the ignored runtime suite inside `unshare -Urmn`
 5. the CPU limit test as root with its own cgroup
-6. `cargo build --release --bin nanonet`
+6. the workspace tests again with the static musl build that releases ship
+7. a deployment with that static binary on Alpine
 
 Tests skip themselves when a tool such as `iperf` or Open vSwitch is missing. CI
 installs the tools and sets `NANONET_TEST_NO_SKIP=1`, which makes those tests
@@ -96,9 +98,14 @@ fail instead. Set it locally to be sure that everything ran.
 
 Releases are automated by `.github/workflows/release.yml` when a `vX.Y.Z` tag is
 pushed. The workflow verifies that both crate versions, the CLI's `nanonet`
-dependency version and `Cargo.lock` all match the tag, runs all CI checks, builds a Linux release tarball, publishes `nanonet` then `nanonet-cli` to
-crates.io, retries CLI publish while the crates.io index updates, and creates a
-GitHub Release with the tarball and `SHA256SUMS`.
+dependency version and `Cargo.lock` all match the tag, runs all CI checks,
+builds static (musl) Linux release tarballs for x86-64 and ARM64, publishes
+`nanonet` then `nanonet-cli` to crates.io, retries CLI publish while the
+crates.io index updates, and creates a GitHub Release with the tarballs and
+`SHA256SUMS`.
+
+Each tarball is also published under its old `-linux-gnu` name, because
+`nanonet upgrade` up to 0.1.4 only looks for that one.
 
 ### Prepare a release
 

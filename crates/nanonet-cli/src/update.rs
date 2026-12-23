@@ -29,15 +29,12 @@ pub fn upgrade(version: Option<&str>, force: bool) -> nanonet::Result<()> {
         return Ok(());
     }
 
-    let target = release_target()?;
-    let asset = format!("nanonet-{tag}-{target}.tar.gz");
+    let arch = release_arch()?;
     let base_url = format!("https://github.com/{REPO}/releases/download/{tag}");
     let staging = StagingDir::new()?;
-    let archive = staging.path().join(&asset);
     let checksums = staging.path().join("SHA256SUMS");
 
-    println!("*** downloading nanonet {tag} ({target})");
-    download(&format!("{base_url}/{asset}"), &archive)?;
+    println!("*** downloading nanonet {tag} ({arch})");
     download(&format!("{base_url}/SHA256SUMS"), &checksums)?;
 
     let checksum_text = fs::read_to_string(&checksums).map_err(|error| {
@@ -46,9 +43,13 @@ pub fn upgrade(version: Option<&str>, force: bool) -> nanonet::Result<()> {
             checksums.display()
         ))
     })?;
-    let expected = checksum_for_asset(&checksum_text, &asset).ok_or_else(|| {
-        Error::Command(format!("{asset} is not listed in the release SHA256SUMS"))
+    let (asset, expected) = select_asset(&checksum_text, &tag, arch).ok_or_else(|| {
+        Error::Command(format!(
+            "release {tag} has no prebuilt binary for {arch} Linux"
+        ))
     })?;
+    let archive = staging.path().join(&asset);
+    download(&format!("{base_url}/{asset}"), &archive)?;
     let actual = sha256_file(&archive)?;
     if !actual.eq_ignore_ascii_case(&expected) {
         return Err(Error::Command(format!(
@@ -125,17 +126,23 @@ fn normalize_tag(value: &str) -> nanonet::Result<String> {
     Ok(tag)
 }
 
-fn release_target() -> nanonet::Result<String> {
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
-        other => {
-            return Err(Error::Command(format!(
-                "unsupported architecture for prebuilt releases: {other}"
-            )));
-        }
-    };
-    Ok(format!("{arch}-unknown-linux-gnu"))
+fn release_arch() -> nanonet::Result<&'static str> {
+    match std::env::consts::ARCH {
+        arch @ ("x86_64" | "aarch64") => Ok(arch),
+        other => Err(Error::Command(format!(
+            "unsupported architecture for prebuilt releases: {other}"
+        ))),
+    }
+}
+
+/// Pick the archive for this architecture and its checksum. Releases up to
+/// 0.1.4 only have a glibc build; later ones are static and run everywhere.
+fn select_asset(checksums: &str, tag: &str, arch: &str) -> Option<(String, String)> {
+    ["musl", "gnu"].iter().find_map(|libc| {
+        let asset = format!("nanonet-{tag}-{arch}-unknown-linux-{libc}.tar.gz");
+        let checksum = checksum_for_asset(checksums, &asset)?;
+        Some((asset, checksum))
+    })
 }
 
 fn resolve_latest_tag() -> nanonet::Result<String> {
@@ -352,6 +359,27 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *other.tar.gz
             Some("b".repeat(64))
         );
         assert_eq!(checksum_for_asset(contents, "missing.tar.gz"), None);
+    }
+
+    #[test]
+    fn prefers_static_archives_and_accepts_older_releases() {
+        let line = |fill: &str, arch: &str, libc: &str| {
+            format!(
+                "{}  nanonet-v1.0.0-{arch}-unknown-linux-{libc}.tar.gz\n",
+                fill.repeat(64)
+            )
+        };
+        let old = line("a", "x86_64", "gnu");
+        let new = format!("{old}{}", line("b", "x86_64", "musl"));
+        let select = |sums: &str, arch: &str| select_asset(sums, "v1.0.0", arch);
+
+        let (asset, checksum) = select(&new, "x86_64").unwrap();
+        assert!(asset.ends_with("-musl.tar.gz"));
+        assert_eq!(checksum, "b".repeat(64));
+        let (asset, checksum) = select(&old, "x86_64").unwrap();
+        assert!(asset.ends_with("-gnu.tar.gz"));
+        assert_eq!(checksum, "a".repeat(64));
+        assert_eq!(select(&new, "aarch64"), None);
     }
 
     #[test]

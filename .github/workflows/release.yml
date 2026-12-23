@@ -15,8 +15,41 @@ jobs:
     permissions:
       contents: read
 
-  release:
+  build:
     needs: checks
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and package
+        env:
+          # Static, so one binary runs on every distribution.
+          TARGET: ${{ matrix.arch }}-unknown-linux-musl
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked --bin nanonet --target "$TARGET"
+          binary="target/$TARGET/release/nanonet"
+          test "$("$binary" --version)" = "nanonet ${GITHUB_REF_NAME#v}"
+          mkdir -p dist/stage
+          cp "$binary" README.md LICENSE dist/stage/
+          tar -czf "dist/nanonet-${GITHUB_REF_NAME}-${TARGET}.tar.gz" -C dist/stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nanonet-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
     runs-on: ubuntu-latest
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -63,15 +96,23 @@ jobs:
           print(f"release version {expected} matches both crates and Cargo.lock")
           PY
 
-      - name: Build release binary
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nanonet-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums
         run: |
-          cargo build --release --locked --bin nanonet
-          mkdir -p dist/stage
-          cp target/release/nanonet dist/stage/
-          cp README.md LICENSE dist/stage/
-          archive="nanonet-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
-          tar -czf "dist/${archive}" -C dist/stage .
-          (cd dist && sha256sum "${archive}") > dist/SHA256SUMS
+          cd dist
+          for arch in x86_64 aarch64; do
+            name="nanonet-${GITHUB_REF_NAME}-${arch}-unknown-linux"
+            # `nanonet upgrade` up to 0.1.4 only looks for the gnu name. The
+            # static binary works there too.
+            cp "$name-musl.tar.gz" "$name-gnu.tar.gz"
+            sha256sum "$name-musl.tar.gz" "$name-gnu.tar.gz"
+          done > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Authenticate with crates.io (trusted publishing)
         id: auth

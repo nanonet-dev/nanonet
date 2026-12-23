@@ -310,7 +310,8 @@ impl Netlink {
             let result = unsafe {
                 libc::ioctl(
                     self.ioctl_fd.as_raw_fd(),
-                    libc::SIOCETHTOOL as libc::c_ulong,
+                    // The request type differs between glibc and musl.
+                    libc::SIOCETHTOOL as _,
                     &mut request,
                 )
             };
