@@ -335,6 +335,9 @@ pub fn run_scenario(
 
     let mut report = ScenarioReport::default();
     for (index, check) in scenario.checks.iter().enumerate() {
+        if stop() {
+            break;
+        }
         let result = evaluate_check(runtime, index, check);
         report.results.push(result);
     }

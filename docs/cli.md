@@ -201,7 +201,11 @@ no persistent shell per host.
 | `source <file>` | Execute a list of REPL commands |
 | `time` / `noecho` | Toggle command timing / sourced-command echo |
 | `help` | Show command help |
-| `exit` / `quit` | Tear down and exit |
+| `exit` / `quit` / Ctrl-D | Tear down and exit |
+
+Ctrl-C stops the current command and returns to the prompt; the topology,
+background commands, terminals and spawned controllers keep running. When input
+is not a terminal (for example a piped script), Ctrl-C tears down and exits.
 
 Leaving the shell tears down the topology and removes namespaces, bridges,
 veths, OVS bridges, controllers and state files.

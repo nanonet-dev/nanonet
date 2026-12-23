@@ -65,7 +65,8 @@ This document tracks nanonet feature coverage.
 | NAT gateway (`--nat`) | Partial | Native `nat0`, veth, routes, forwarding; masquerade requires optional `iptables`/`nft` |
 | Crash recovery state + `clean` | Supported | `/run/nanonet`, PID start-time validation |
 | Namespace process cleanup on teardown | Supported | Kills processes in host netns |
-| SIGINT/SIGTERM graceful REPL teardown | Supported | CLI signal handler |
+| Graceful REPL teardown on signals | Supported | SIGTERM; SIGINT only with non-terminal input |
+| Ctrl-C stops the current REPL command | Supported | Topology and background commands keep running |
 | Library Ctrl-C/SIGKILL leftovers | Supported via `nanonet clean` | Provisional state written before deploy |
 
 ## CLI and REPL

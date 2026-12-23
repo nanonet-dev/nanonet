@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::net::IpAddr;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -251,7 +252,8 @@ impl Host {
     }
 
     /// Spawn a shell command in this host's namespace and mirror stdout/stderr
-    /// to `output_path`. Used by the REPL's background command support.
+    /// to `output_path`. Used by the REPL's background command support. The
+    /// command gets its own process group, so Ctrl-C does not reach it.
     pub fn spawn_shell_to_file(&self, command: &str, output_path: &Path) -> Result<Child> {
         let file = File::create(output_path)?;
         let stderr = file.try_clone()?;
@@ -259,6 +261,7 @@ impl Host {
         process.stdin(Stdio::null());
         process.stdout(Stdio::from(file));
         process.stderr(Stdio::from(stderr));
+        process.process_group(0);
         Ok(process.spawn()?)
     }
 
@@ -269,6 +272,18 @@ impl Host {
         }
         let mut process = Command::new(program);
         process.args(args);
+        let _ns_file = attach_namespace(&mut process, &self.namespace)?;
+        Ok(process.spawn()?)
+    }
+
+    /// Like [`Host::spawn_program`], but in a new process group so that Ctrl-C
+    /// in the calling terminal does not reach the program.
+    pub fn spawn_background_program(&self, program: &str, args: &[&str]) -> Result<Child> {
+        if program.is_empty() {
+            return Err(Error::Command("empty program".into()));
+        }
+        let mut process = Command::new(program);
+        process.args(args).process_group(0);
         let _ns_file = attach_namespace(&mut process, &self.namespace)?;
         Ok(process.spawn()?)
     }

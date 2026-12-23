@@ -604,11 +604,21 @@ impl Runtime {
     }
 
     pub fn ping_all(&self, timeout_secs: u32) -> PingSummary {
+        self.ping_all_until(timeout_secs, || false)
+    }
+
+    /// Like [`Runtime::ping_all`], but give up once `stop` returns true. The
+    /// summary then only covers the pairs tested so far.
+    pub fn ping_all_until(&self, timeout_secs: u32, stop: impl Fn() -> bool) -> PingSummary {
         let mut summary = PingSummary::default();
         for (i, source) in self.hosts.iter().enumerate() {
             for target in self.hosts.iter().skip(i + 1) {
+                let result = self.ping_pair(source.name(), target.name(), timeout_secs);
+                if stop() {
+                    return summary;
+                }
                 summary.total += 1;
-                match self.ping_pair(source.name(), target.name(), timeout_secs) {
+                match result {
                     Ok(true) => summary.passed += 1,
                     Ok(false) => {
                         summary

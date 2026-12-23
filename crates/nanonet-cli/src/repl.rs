@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{IsTerminal, Read, Seek, SeekFrom};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,8 +14,10 @@ use nanonet::runtime::{Runtime, ovs};
 use nanonet::topology::parse_link_params_directional;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
+use signal_hook::consts::SIGINT;
 
 const HISTORY_FILE: &str = ".nanonet_history";
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 struct SentCommand {
     child: Child,
@@ -23,21 +26,28 @@ struct SentCommand {
     exited: Option<ExitStatus>,
 }
 
-struct ShellState {
+struct ShellState<'a> {
     timing: bool,
     echo: bool,
     sent: HashMap<String, SentCommand>,
     counter: u64,
+    /// Set by SIGINT while a command is running.
+    interrupted: &'a AtomicBool,
 }
 
-impl ShellState {
-    fn new(noecho: bool) -> Self {
+impl<'a> ShellState<'a> {
+    fn new(noecho: bool, interrupted: &'a AtomicBool) -> Self {
         Self {
+            interrupted,
             timing: false,
             echo: !noecho,
             sent: HashMap::new(),
             counter: 0,
         }
+    }
+
+    fn interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::Relaxed)
     }
 
     fn cleanup(&mut self) {
@@ -52,7 +62,26 @@ impl ShellState {
     }
 }
 
-pub fn run(runtime: &Runtime, shutdown: &AtomicBool, noecho: bool) -> Result<()> {
+/// Run the shell until it is left or a shutdown is requested.
+///
+/// At a terminal, SIGINT (`interrupted`) only stops the current command, as in
+/// any other shell. With scripted input there is nobody to return to, so it
+/// shuts down, like SIGTERM (`shutdown`) always does.
+pub fn run(
+    runtime: &Runtime,
+    shutdown: &AtomicBool,
+    interrupted: &AtomicBool,
+    noecho: bool,
+) -> Result<()> {
+    let interactive = std::io::stdin().is_terminal();
+    if interrupted.load(Ordering::Relaxed) {
+        // Ctrl-C was pressed while the topology was being deployed.
+        println!("*** signal received, tearing down");
+        return Ok(());
+    }
+    let stopping = || {
+        shutdown.load(Ordering::Relaxed) || (!interactive && interrupted.load(Ordering::Relaxed))
+    };
     let mut editor = DefaultEditor::new()
         .map_err(|e| Error::Command(format!("cannot initialize line editor: {e}")))?;
 
@@ -61,10 +90,10 @@ pub fn run(runtime: &Runtime, shutdown: &AtomicBool, noecho: bool) -> Result<()>
         let _ = editor.load_history(path);
     }
 
-    let mut state = ShellState::new(noecho);
+    let mut state = ShellState::new(noecho, interrupted);
     println!("*** Nanonet interactive shell. Type 'help' for commands.");
     let result = loop {
-        if shutdown.load(Ordering::Relaxed) {
+        if stopping() {
             println!("*** signal received, tearing down");
             break Ok(());
         }
@@ -75,6 +104,9 @@ pub fn run(runtime: &Runtime, shutdown: &AtomicBool, noecho: bool) -> Result<()>
                     continue;
                 }
                 let _ = editor.add_history_entry(line);
+                if interactive {
+                    interrupted.store(false, Ordering::Relaxed);
+                }
                 let started = Instant::now();
                 match execute(runtime, line, 0, &mut state) {
                     Ok(Control::Continue) => {
@@ -87,17 +119,19 @@ pub fn run(runtime: &Runtime, shutdown: &AtomicBool, noecho: bool) -> Result<()>
                 }
             }
             Err(ReadlineError::Interrupted) => {
-                if shutdown.load(Ordering::Relaxed) {
+                if stopping() {
                     println!("*** signal received, tearing down");
                     break Ok(());
                 }
                 println!("^C");
             }
             Err(ReadlineError::Eof) => break Ok(()),
-            Err(_) if shutdown.load(Ordering::Relaxed) => {
+            Err(_) if stopping() => {
                 println!("*** signal received, tearing down");
                 break Ok(());
             }
+            // A Ctrl-C that landed just before the prompt took over the terminal.
+            Err(_) if interactive && interrupted.swap(false, Ordering::Relaxed) => println!("^C"),
             Err(e) => break Err(Error::Command(format!("readline failed: {e}"))),
         }
     };
@@ -114,7 +148,12 @@ enum Control {
     Exit,
 }
 
-fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) -> Result<Control> {
+fn execute(
+    runtime: &Runtime,
+    line: &str,
+    depth: usize,
+    state: &mut ShellState<'_>,
+) -> Result<Control> {
     if depth > 16 {
         return Err(Error::Command("source nesting is too deep".into()));
     }
@@ -166,7 +205,7 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
         "pingall" => {
             let timeout = parse_timeout(rest)?;
             println!("*** Ping: testing all host pairs");
-            let summary = runtime.ping_all(timeout);
+            let summary = runtime.ping_all_until(timeout, || state.interrupted());
             for failure in &summary.failures {
                 println!("*** FAILED: {failure}");
             }
@@ -178,10 +217,14 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
             println!("*** Ping: testing all host pairs (full)");
             let mut passed = 0;
             let mut total = 0;
-            for source in runtime.hosts() {
+            'pairs: for source in runtime.hosts() {
                 for target in runtime.hosts() {
+                    let result = runtime.ping_pair(source.name(), target.name(), timeout);
+                    if state.interrupted() {
+                        break 'pairs;
+                    }
                     total += 1;
-                    match runtime.ping_pair(source.name(), target.name(), timeout) {
+                    match result {
                         Ok(true) => passed += 1,
                         Ok(false) => println!("*** FAILED: {} -> {}", source.name(), target.name()),
                         Err(e) => {
@@ -289,9 +332,7 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                 .ok_or_else(|| Error::Command(format!("unknown host '{}'", parts[0])))?;
             let args: Vec<&str> = parts[1..].to_vec();
             let status = host.run_program("tcpdump", &args)?;
-            if !status.success() {
-                println!("*** exit status: {status}");
-            }
+            report_status(status);
             Ok(Control::Continue)
         }
         "waitListening" => {
@@ -314,9 +355,20 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
             let host = runtime
                 .host(parts[0])
                 .ok_or_else(|| Error::Command(format!("unknown host '{}'", parts[0])))?;
-            if host.wait_listening(port, Duration::from_secs(timeout))? {
+            let deadline = Instant::now() + Duration::from_secs(timeout);
+            let listening = loop {
+                // A zero timeout probes once, so Ctrl-C is noticed in between.
+                if host.wait_listening(port, Duration::ZERO)? {
+                    break true;
+                }
+                if state.interrupted() || Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            };
+            if listening {
                 println!("*** {} is listening on port {port}", parts[0]);
-            } else {
+            } else if !state.interrupted() {
                 println!("*** {} did not listen on port {port} in time", parts[0]);
             }
             Ok(Control::Continue)
@@ -369,7 +421,10 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                 return Err(Error::Command("usage: scenario <file>".into()));
             }
             let scenario = Scenario::from_yaml(rest)?;
-            let report = run_scenario(runtime, &scenario, || false)?;
+            let report = run_scenario(runtime, &scenario, || state.interrupted())?;
+            if state.interrupted() {
+                println!("*** scenario interrupted");
+            }
             for result in &report.results {
                 println!(
                     "*** {}: {} ({})",
@@ -385,9 +440,7 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                 return Err(Error::Command("usage: sh <command...>".into()));
             }
             let status = Command::new("/bin/sh").arg("-c").arg(rest).status()?;
-            if !status.success() {
-                println!("*** exit status: {status}");
-            }
+            report_status(status);
             Ok(Control::Continue)
         }
         "source" => {
@@ -405,6 +458,10 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                 }
                 if let Control::Exit = execute(runtime, source_line, depth + 1, state)? {
                     return Ok(Control::Exit);
+                }
+                if state.interrupted() {
+                    println!("*** source interrupted");
+                    break;
                 }
             }
             Ok(Control::Continue)
@@ -489,10 +546,7 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                         "usage: {command} <command...> (e.g. {command} ip addr)"
                     )));
                 }
-                let status = host.run_shell(rest)?;
-                if !status.success() {
-                    println!("*** exit status: {status}");
-                }
+                report_status(host.run_shell(rest)?);
                 Ok(Control::Continue)
             } else if runtime.switch(command).is_some() {
                 Err(Error::Command(format!(
@@ -504,6 +558,13 @@ fn execute(runtime: &Runtime, line: &str, depth: usize, state: &mut ShellState) 
                 )))
             }
         }
+    }
+}
+
+/// Print unsuccessful exits, except commands the user stopped with Ctrl-C.
+fn report_status(status: ExitStatus) {
+    if !status.success() && status.signal() != Some(SIGINT) {
+        println!("*** exit status: {status}");
     }
 }
 
@@ -522,7 +583,7 @@ fn read_output(command: &mut SentCommand) -> String {
     text
 }
 
-fn poll_output(host_name: &str, state: &mut ShellState) -> Result<()> {
+fn poll_output(host_name: &str, state: &mut ShellState<'_>) -> Result<()> {
     let Some(command) = state.sent.get_mut(host_name) else {
         return Err(Error::Command(format!(
             "no background command for '{host_name}'"
@@ -544,15 +605,23 @@ fn poll_output(host_name: &str, state: &mut ShellState) -> Result<()> {
     Ok(())
 }
 
-fn wait_commands(state: &mut ShellState) -> Result<()> {
+fn wait_commands(state: &mut ShellState<'_>) -> Result<()> {
     let hosts: Vec<String> = state.sent.keys().cloned().collect();
     for host_name in hosts {
         let Some(command) = state.sent.get_mut(&host_name) else {
             continue;
         };
         if command.exited.is_none() {
-            let status = command.child.wait()?;
-            command.exited = Some(status);
+            command.exited = loop {
+                if let Some(status) = command.child.try_wait()? {
+                    break Some(status);
+                }
+                if state.interrupted.load(Ordering::Relaxed) {
+                    println!("*** {host_name}: still running");
+                    return Ok(());
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            };
         }
         let output = read_output(command);
         if !output.is_empty() {
@@ -625,7 +694,8 @@ fn print_help() {
     println!("  time                      toggle command timing");
     println!("  noecho                    toggle command echo for sourced files");
     println!("  help                      show this help");
-    println!("  exit | quit               tear down the topology and exit");
+    println!("  Ctrl-C                    stop the current command");
+    println!("  exit | quit | Ctrl-D      tear down the topology and exit");
 }
 
 fn print_nodes(runtime: &Runtime) {
@@ -736,7 +806,7 @@ fn open_terminals(runtime: &Runtime, rest: &str, graphical: bool) -> Result<()> 
             args.extend(["-fa", "Monospace", "-fs", "10"]);
         }
         args.extend(["-T", name, "-e", "/bin/sh"]);
-        let child = host.spawn_program("xterm", &args)?;
+        let child = host.spawn_background_program("xterm", &args)?;
         println!("*** started xterm for {name} (pid {})", child.id());
     }
     Ok(())

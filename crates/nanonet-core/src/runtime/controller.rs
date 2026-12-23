@@ -1,6 +1,10 @@
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
 
 use crate::config::ControllerSpec;
 use crate::error::{Error, Result};
@@ -22,6 +26,8 @@ impl ControllerProcess {
             .arg("-c")
             .arg(command)
             .stdin(Stdio::null())
+            // Ctrl-C in the interactive shell must not stop the controller.
+            .process_group(0)
             .spawn()?;
         let mut process = Self {
             name: "c0".to_string(),
@@ -76,7 +82,8 @@ impl ControllerProcess {
 
     pub fn kill(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
+            // The child leads its own group; include anything its shell started.
+            let _ = killpg(Pid::from_raw(self.child.id() as i32), Signal::SIGKILL);
         }
         let _ = self.child.wait();
     }

@@ -184,19 +184,26 @@ fn main() -> ExitCode {
 }
 
 fn run() -> nanonet::Result<()> {
+    let cli = Cli::parse();
     let shutdown = Arc::new(AtomicBool::new(false));
-    for signal in [SIGINT, SIGTERM] {
-        if let Err(e) = signal_hook::flag::register(signal, Arc::clone(&shutdown)) {
+    // `up` tells Ctrl-C apart from SIGTERM: in its shell, Ctrl-C only stops
+    // the current command. Everything else treats both as a shutdown request.
+    let interrupted = if matches!(cli.command, Some(Command::Up(_))) {
+        Arc::new(AtomicBool::new(false))
+    } else {
+        Arc::clone(&shutdown)
+    };
+    for (signal, flag) in [(SIGINT, &interrupted), (SIGTERM, &shutdown)] {
+        if let Err(e) = signal_hook::flag::register(signal, Arc::clone(flag)) {
             tracing::warn!("cannot register signal handler: {e}");
         }
     }
 
-    let cli = Cli::parse();
     if cli.rootless && std::env::var_os("NANONET_ROOTLESS").is_none() {
         return reexec_rootless();
     }
     match cli.command {
-        Some(Command::Up(args)) => command_up(args, &shutdown),
+        Some(Command::Up(args)) => command_up(args, &shutdown, &interrupted),
         Some(Command::Validate { topology }) => command_validate(&topology),
         Some(Command::List) => command_list(),
         Some(Command::Clean { force }) => command_clean(force),
@@ -424,7 +431,11 @@ fn probe_directory(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
+fn command_up(
+    args: UpArgs,
+    shutdown: &AtomicBool,
+    interrupted: &AtomicBool,
+) -> nanonet::Result<()> {
     if args.clean {
         return command_clean(false);
     }
@@ -501,11 +512,12 @@ fn command_up(args: UpArgs, shutdown: &AtomicBool) -> nanonet::Result<()> {
 
     if args.xterm {
         for host in runtime.hosts() {
-            let _child = host.spawn_program("xterm", &["-T", host.name(), "-e", "/bin/sh"])?;
+            let _child =
+                host.spawn_background_program("xterm", &["-T", host.name(), "-e", "/bin/sh"])?;
         }
     }
 
-    repl::run(&runtime, shutdown, args.noecho)
+    repl::run(&runtime, shutdown, interrupted, args.noecho)
 }
 
 fn command_run(args: RunArgs) -> nanonet::Result<()> {
