@@ -476,7 +476,7 @@ impl Runtime {
                         Error::Config(format!("switch '{}' is not deployed", endpoint.node))
                     })?;
                 let index = root.require_link_index(endpoint.iface)?;
-                switch.attach_port(index, endpoint.iface, mac, params, root)?;
+                switch.attach_port(index, endpoint.iface, endpoint.port, mac, params, root)?;
             }
         }
 

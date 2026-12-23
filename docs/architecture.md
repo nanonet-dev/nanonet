@@ -110,8 +110,8 @@ installed.
   VLAN tag/trunk config and user-facing vs kernel names.
 - `runtime/ovs.rs` — native OVSDB JSON-RPC client over the Unix socket with
   stream JSON framing, transactions for bridges/ports/interfaces/controllers,
-  VLAN tag/trunk columns, fail mode, STP and datapath type. No
-  `ovs-vsctl`/`ovs-ofctl` subprocesses.
+  VLAN tag/trunk columns, fail mode, STP and datapath type. No `ovs-vsctl`
+  subprocesses; OpenFlow flow commands run the optional `ovs-ofctl`.
 - `runtime/controller.rs` — spawned external controller process lifecycle with
   TCP readiness probing and process cleanup.
 - `runtime/link.rs` — deployed veth metadata, deterministic/sequential MAC

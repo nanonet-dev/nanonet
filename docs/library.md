@@ -147,6 +147,10 @@ parameters, and `Topology::connect_directional` builds asymmetric links.
   `set_datapath_type`, `set_port_vlan`, `set_port_tag`, `set_port_trunks`.
 - Inspection: `show()` returns bridge info including port tags/trunks.
 
+`Switch::dump_flows()`, `.add_flow(flow)` and `.del_flows(matching)` manage
+OpenFlow flows on OVS switches, and `.ofctl(command, args)` prepares any other
+`ovs-ofctl` command. They require the `ovs-ofctl` tool.
+
 ## NAT and state
 
 - `nanonet::runtime::NatGateway` configures the routed gateway namespace,

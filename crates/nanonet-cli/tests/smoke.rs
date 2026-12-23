@@ -257,6 +257,25 @@ links:
 "#,
     )
     .unwrap();
+    let flow_commands = dir.join("flows.txt");
+    fs::write(
+        &flow_commands,
+        r#"
+dpctl del-flows s1
+h1 ping -c 1 -W 1 h2 >/dev/null || echo blocked
+dpctl add-flow s1 priority=10,in_port=1,actions=output:2
+ovs-ofctl add-flow s1 "priority=20,in_port=2 actions=output:1"
+h1 for i in 1 2 3 4 5; do ping -c 1 -W 1 h2 >/dev/null && echo reachable && break; done
+dpctl dump-flows
+dpctl del-flows s1 in_port=1
+sh echo after delete
+dpctl dump-flows s1
+dpctl add-flow s1 bogus
+dpctl dump-flows s9
+exit
+"#,
+    )
+    .unwrap();
     let script = format!(
         r#"
 set -e
@@ -266,12 +285,20 @@ mkdir -p "{ovs}"
 ovsdb-tool create "{ovs}/conf.db" "{schema}"
 "{ovsdb}" --remote=punix:"{ovs}/db.sock" --pidfile="{ovs}/ovsdb.pid" --unixctl="{ovs}/ovsdb.ctl" --no-chdir "{ovs}/conf.db" >"{ovs}/ovsdb.log" 2>&1 &
 sleep 0.4
-"{vswitchd}" unix:"{ovs}/db.sock" --pidfile="{ovs}/vswitchd.pid" --unixctl="{ovs}/vswitchd.ctl" --no-chdir --detach >"{ovs}/vswitchd.log" 2>&1
+OVS_RUNDIR="{ovs}" "{vswitchd}" unix:"{ovs}/db.sock" --pidfile="{ovs}/vswitchd.pid" --unixctl="{ovs}/vswitchd.ctl" --no-chdir --detach >"{ovs}/vswitchd.log" 2>&1
 sleep 0.5
 NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,2 --switch ovs --test pingall
 NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,1 --switch ovs --controller remote,ip=127.0.0.1,6653 --no-repl 2>/dev/null || \
 NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up --topo single,1 --switch ovs --controller remote,ip=127.0.0.1,port=6653 --no-repl
 printf 'ovs-vsctl show\nexit\n' | NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock" "{bin}" up "{vlan}" 
+export NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="{ovs}/db.sock"
+# Static ARP keeps retries left over from the first ping out of the test. OVS may
+# apply new flows to recent traffic with a short delay, so the second one retries.
+"{bin}" up --topo single,2 --switch ovs --arp <"{flows}" 2>&1 | sed 's/^/flows: /'
+# Ports added while vswitchd is stalled must still get their own numbers.
+kill -STOP $(cat "{ovs}/vswitchd.pid")
+(sleep 1; kill -CONT $(cat "{ovs}/vswitchd.pid")) &
+printf 'ovs-ofctl --names show s1\nexit\n' | "{bin}" up --topo single,8 --switch ovs | sed 's/^/stalled: /'
 "#,
         ovs = ovs.display(),
         schema = schema.display(),
@@ -280,6 +307,7 @@ printf 'ovs-vsctl show\nexit\n' | NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{
         netns = netns.display(),
         run = run.display(),
         vlan = vlan_yaml.display(),
+        flows = flow_commands.display(),
         bin = bin(),
     );
     let output = Command::new("unshare")
@@ -295,6 +323,28 @@ printf 'ovs-vsctl show\nexit\n' | NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{
     assert!(stdout.contains("1/1 passed"), "{stdout}");
     assert!(stdout.contains("(tag 10)"), "{stdout}");
     assert!(stdout.contains("(trunks 10,20)"), "{stdout}");
+
+    let flows: String = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("flows: "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let (before, after) = flows.split_once("after delete").expect(&flows);
+    let position = |needle: &str| before.find(needle).unwrap_or_else(|| panic!("{flows}"));
+    assert!(position("blocked") < position("reachable"), "{flows}");
+    assert!(before.contains("priority=10,in_port=1 actions=output:2"));
+    assert!(before.contains("priority=20,in_port=2 actions=output:1"));
+    assert!(!after.contains("in_port=1 "), "{flows}");
+    assert!(after.contains("in_port=2 "), "{flows}");
+    assert!(after.contains("unknown switch 's9'"), "{flows}");
+    assert!(after.contains("must specify an action"), "{flows}");
+    for port in 1..=8 {
+        let entry = stdout.lines().any(|line| {
+            line.starts_with(&format!("stalled:  {port}("))
+                && line.contains(&format!("-s1-eth{port})"))
+        });
+        assert!(entry, "port {port}: {stdout}");
+    }
     assert_eq!(fs::read_dir(&netns).unwrap().count(), 0);
     assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
     let _ = fs::remove_dir_all(dir);

@@ -219,7 +219,11 @@ no persistent shell per host.
 | `waitListening <host> <port> [timeout]` | Wait for a host TCP port to listen |
 | `ovs-vsctl show\|list-br\|list-ports\|add-br\|del-br\|add-port\|del-port\|set-controller\|del-controller\|set-fail-mode` | Manage OVS through OVSDB |
 | `ovs-vsctl set port <port> tag=<id> trunks=<a,b>` | Configure OVS VLAN tag/trunks (`none`/`clear` removes) |
-| `dpctl show\|dump-ports [bridge]` | Show OVS bridge information |
+| `dpctl show\|dump-ports [switch]` | Show OVS bridge information |
+| `dpctl dump-flows [switch]` | Show OpenFlow flows of one or all OVS switches |
+| `dpctl add-flow <switch> <flow>` | Add an OpenFlow flow |
+| `dpctl del-flows <switch> [match]` | Delete matching flows, or all of them |
+| `ovs-ofctl [options] <command> <switch> [args...]` | Run any `ovs-ofctl` command on a switch |
 | `sh <command...>` | Run a command in the root namespace |
 | `source <file>` | Execute a list of REPL commands |
 | `time` / `noecho` | Toggle command timing / sourced-command echo |
@@ -232,6 +236,27 @@ is not a terminal (for example a piped script), Ctrl-C tears down and exits.
 
 Leaving the nanonet shell tears down the topology and removes namespaces,
 bridges, veths, OVS bridges, controllers and state files.
+
+### OpenFlow flows
+
+`dpctl` flow commands and `ovs-ofctl` need the `ovs-ofctl` tool, which comes
+with Open vSwitch. They take switch names from the topology:
+
+```text
+nanonet> dpctl del-flows s1
+nanonet> dpctl add-flow s1 priority=10,in_port=1,actions=output:2
+nanonet> dpctl add-flow s1 priority=10,in_port=2,actions=output:1
+nanonet> dpctl dump-flows s1
+nanonet> ovs-ofctl dump-ports s1
+```
+
+- Port numbers are the ones shown by `ports`: `s1-eth2` is port 2.
+- Quote flows that contain spaces.
+- Without a controller, switches start with one `actions=NORMAL` flow that makes
+  them learning switches. `dpctl del-flows s1` removes it too, so the switch
+  drops everything until you add flows.
+- OVS can take a moment to apply flow changes to traffic it has just seen. In
+  scripts, retry the first packet instead of relying on it.
 
 ### Open a shell inside a host
 

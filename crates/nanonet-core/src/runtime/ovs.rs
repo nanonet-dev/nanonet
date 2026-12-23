@@ -1,12 +1,15 @@
 //! Native Open vSwitch management through the OVSDB JSON-RPC protocol.
 //!
 //! This module speaks OVSDB directly over the Unix socket exposed by
-//! `ovsdb-server`; it never spawns `ovs-vsctl` or `ovs-ofctl`.
+//! `ovsdb-server`; it never spawns `ovs-vsctl`. OpenFlow is not part of OVSDB:
+//! [`ofctl`] runs the optional `ovs-ofctl` tool for that.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -15,6 +18,7 @@ use crate::error::{Error, Result};
 const DEFAULT_DB_SOCKET: &str = "/var/run/openvswitch/db.sock";
 const FALLBACK_DB_SOCKET: &str = "/run/openvswitch/db.sock";
 const DB_NAME: &str = "Open_vSwitch";
+const OPENFLOW_SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn default_socket_path() -> PathBuf {
     if let Some(path) = std::env::var_os("NANONET_OVS_DB_SOCK") {
@@ -550,7 +554,66 @@ pub fn list_ports(bridge: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Prepare `ovs-ofctl <command...> <bridge> <args...>`.
+///
+/// `command` is the subcommand, optionally preceded by options.
+pub fn ofctl(bridge: &str, command: &[&str], args: &[&str]) -> Result<Command> {
+    // vswitchd creates bridges asynchronously; wait for its OpenFlow socket.
+    let run_dir = std::env::var_os("OVS_RUNDIR")
+        .map(PathBuf::from)
+        .or_else(|| default_socket_path().parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let socket = run_dir.join(format!("{bridge}.mgmt"));
+    let deadline = Instant::now() + OPENFLOW_SOCKET_TIMEOUT;
+    while !socket.exists() {
+        if Instant::now() >= deadline {
+            return Err(Error::Command(format!(
+                "OpenFlow socket {} not found (is ovs-vswitchd running?)",
+                socket.display()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut process = Command::new("ovs-ofctl");
+    process
+        .env("OVS_RUNDIR", run_dir)
+        // Terminals default to port names, which carry the lab prefix.
+        .arg("--no-names")
+        .args(command)
+        .arg(bridge)
+        .args(args);
+    Ok(process)
+}
+
+/// Run a prepared `ovs-ofctl` command and return its standard output.
+pub(crate) fn ofctl_output(mut process: Command) -> Result<String> {
+    let output = process
+        .stdin(Stdio::null())
+        .output()
+        .map_err(ofctl_spawn_error)?;
+    if !output.status.success() {
+        return Err(Error::Command(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Explain a failure to start `ovs-ofctl`.
+pub fn ofctl_spawn_error(error: std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        Error::Command("ovs-ofctl is not installed (it comes with Open vSwitch)".into())
+    } else {
+        error.into()
+    }
+}
+
 pub fn add_port(bridge: &str, port_name: &str) -> Result<()> {
+    add_port_with_number(bridge, port_name, None)
+}
+
+/// Add a port with a fixed OpenFlow port number instead of one chosen by OVS.
+pub fn add_port_with_number(bridge: &str, port_name: &str, number: Option<u16>) -> Result<()> {
     let mut db = OvsDb::connect()?;
     let Some(bridge_uuid) = find_uuid_by_name(&mut db, "Bridge", bridge)? else {
         return Err(Error::Config(format!("OVS bridge '{bridge}' not found")));
@@ -561,18 +624,22 @@ pub fn add_port(bridge: &str, port_name: &str) -> Result<()> {
             "OVS port '{port_name}' already exists"
         )));
     }
+    let mut interface = json!({
+        "name": port_name,
+        "type": "",
+        "external_ids": empty_map(),
+        "other_config": empty_map(),
+        "options": empty_map(),
+    });
+    if let Some(number) = number {
+        interface["ofport_request"] = json!(number);
+    }
     let operations = vec![
         json!({
             "op": "insert",
             "table": "Interface",
             "uuid-name": "port_iface",
-            "row": {
-                "name": port_name,
-                "type": "",
-                "external_ids": empty_map(),
-                "other_config": empty_map(),
-                "options": empty_map(),
-            },
+            "row": interface,
         }),
         json!({
             "op": "insert",

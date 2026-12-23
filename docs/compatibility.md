@@ -39,7 +39,8 @@ This document tracks nanonet feature coverage.
 | Controllers (standalone/none/remote) | Supported | Fail mode standalone/secure |
 | Stable datapath IDs | Supported | From the switch name or YAML `dpid` |
 | Spawned external controller process | Supported | Readiness probe + teardown |
-| OpenFlow flow control (`ovs-ofctl`, `dpctl dump-flows`) | Not implemented | `dpctl show/dump-ports` covers bridge info |
+| OpenFlow flow control | Supported | `dpctl` and `ovs-ofctl` in the shell, `Switch` methods in Rust; requires `ovs-ofctl` |
+| Stable OpenFlow port numbers | Supported | `<switch>-eth<n>` is port `n` |
 
 ## Links and traffic control
 
@@ -88,6 +89,7 @@ This document tracks nanonet feature coverage.
 | `waitListening` | Supported | Uses bash `/dev/tcp` probe |
 | `ovs-vsctl` subset | Supported | OVSDB-backed, no subprocess |
 | `dpctl show/dump-ports` | Supported | OVSDB-backed |
+| `dpctl dump-flows/add-flow/del-flows`, `ovs-ofctl` | Supported | Uses `ovs-ofctl` |
 | `source`, `sh`, `time`, `noecho`, `exit` | Supported | |
 | `miniedit` GUI | Not implemented | |
 | Wireless / radio emulation | Not implemented | Out of scope for this repository |

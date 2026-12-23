@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nanonet::config::LinkParams;
 use nanonet::error::{Error, Result};
 use nanonet::experiment::{Scenario, run_scenario};
-use nanonet::runtime::{Runtime, ovs};
+use nanonet::runtime::{Runtime, Switch, ovs};
 use nanonet::topology::parse_link_params_directional;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
@@ -378,7 +378,11 @@ fn execute(
             Ok(Control::Continue)
         }
         "dpctl" => {
-            run_dpctl(rest)?;
+            run_dpctl(runtime, rest)?;
+            Ok(Control::Continue)
+        }
+        "ovs-ofctl" => {
+            run_ovs_ofctl(runtime, rest)?;
             Ok(Control::Continue)
         }
         "stats" => {
@@ -685,6 +689,13 @@ fn print_help() {
     println!("  ovs-vsctl <cmd...>        manage OVS bridges via OVSDB");
     println!("  ovs-vsctl set port <p> tag=<id> trunks=<a,b>");
     println!("  dpctl show|dump-ports     show OVS datapath information");
+    println!("  dpctl dump-flows [switch] show OpenFlow flows");
+    println!("  dpctl add-flow <switch> <flow>");
+    println!("                            add a flow, e.g. in_port=1,actions=output:2");
+    println!("  dpctl del-flows <switch> [match]");
+    println!("                            delete matching flows, or all of them");
+    println!("  ovs-ofctl <cmd> <switch> [args...]");
+    println!("                            run any ovs-ofctl command on a switch");
     println!("  stats                     show interface packet/byte counters");
     println!("  metadata                  show deployment reproducibility metadata");
     println!("  artifacts <dir>           write metadata, topology, stats and host diagnostics");
@@ -950,24 +961,101 @@ fn run_ovs_vsctl(rest: &str) -> Result<()> {
     }
 }
 
-fn run_dpctl(rest: &str) -> Result<()> {
-    let args: Vec<&str> = rest.split_whitespace().collect();
-    let Some(command) = args.first() else {
-        return Err(Error::Command(
-            "usage: dpctl show [bridge] | dump-ports [bridge] | dump-flows [bridge]".into(),
-        ));
-    };
-    let bridge = args.get(1).copied();
-    match *command {
-        "show" | "dump-ports" => print_ovs_show(bridge),
-        "dump-flows" => Err(Error::Command(
-            "dpctl dump-flows is not implemented yet; use an OpenFlow controller or ovs-ofctl"
-                .into(),
-        )),
-        other => Err(Error::Command(format!(
-            "unsupported dpctl command '{other}'"
-        ))),
+const DPCTL_USAGE: &str = "usage: dpctl show|dump-ports|dump-flows [switch] | add-flow <switch> <flow> | del-flows <switch> [match]";
+
+fn run_dpctl(runtime: &Runtime, rest: &str) -> Result<()> {
+    let words = split_words(rest)?;
+    let args: Vec<&str> = words.iter().map(String::as_str).collect();
+    match args[..] {
+        ["show" | "dump-ports"] => print_ovs_show(None),
+        ["show" | "dump-ports", bridge] => {
+            let name = find_switch(runtime, bridge).map_or(bridge, Switch::kernel_name);
+            print_ovs_show(Some(name))
+        }
+        ["dump-flows"] => {
+            let mut switches = runtime.bridges().iter().filter(|s| s.is_ovs()).peekable();
+            if switches.peek().is_none() {
+                return Err(Error::Command(
+                    "the topology has no Open vSwitch switches".into(),
+                ));
+            }
+            switches.try_for_each(print_flows)
+        }
+        ["dump-flows", switch] => print_flows(require_switch(runtime, switch)?),
+        ["add-flow", switch, flow] => require_switch(runtime, switch)?.add_flow(flow),
+        ["del-flows", switch] => require_switch(runtime, switch)?.del_flows(None),
+        ["del-flows", switch, matching] => {
+            require_switch(runtime, switch)?.del_flows(Some(matching))
+        }
+        _ => Err(Error::Command(DPCTL_USAGE.into())),
     }
+}
+
+fn print_flows(switch: &Switch) -> Result<()> {
+    println!("*** {}", switch.name());
+    for flow in switch.dump_flows()? {
+        println!("{flow}");
+    }
+    Ok(())
+}
+
+/// Run `ovs-ofctl` with the topology's switch name replaced by the real one.
+fn run_ovs_ofctl(runtime: &Runtime, rest: &str) -> Result<()> {
+    let words = split_words(rest)?;
+    let args: Vec<&str> = words.iter().map(String::as_str).collect();
+    // Requiring a switch of this topology keeps typos away from other bridges.
+    let (index, switch) = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, name)| Some((index, find_switch(runtime, name)?)))
+        .ok_or_else(|| {
+            Error::Command(
+                "usage: ovs-ofctl [options] <command> <switch> [args...] (no switch of this topology given)"
+                    .into(),
+            )
+        })?;
+    let status = switch
+        .ofctl(&args[..index], &args[index + 1..])?
+        .status()
+        .map_err(ovs::ofctl_spawn_error)?;
+    report_status(status);
+    Ok(())
+}
+
+fn find_switch<'a>(runtime: &'a Runtime, name: &str) -> Option<&'a Switch> {
+    runtime
+        .bridges()
+        .iter()
+        .find(|switch| switch.name() == name || switch.kernel_name() == name)
+}
+
+fn require_switch<'a>(runtime: &'a Runtime, name: &str) -> Result<&'a Switch> {
+    find_switch(runtime, name).ok_or_else(|| Error::Command(format!("unknown switch '{name}'")))
+}
+
+/// Split on whitespace, keeping text in single or double quotes together.
+fn split_words(text: &str) -> Result<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in text.chars() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err(Error::Command("unterminated quote".into()));
+    }
+    words.extend(word);
+    Ok(words)
 }
 
 fn print_ovs_show(filter: Option<&str>) -> Result<()> {
@@ -1024,4 +1112,25 @@ fn print_ovs_show(filter: Option<&str>) -> Result<()> {
         return Err(Error::Command(format!("OVS bridge '{filter}' not found")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_words_with_quotes() {
+        assert_eq!(
+            split_words(r#"add-flow s1  "priority=1 actions=drop" 'a "b"' x"y z""#).unwrap(),
+            [
+                "add-flow",
+                "s1",
+                "priority=1 actions=drop",
+                "a \"b\"",
+                "xy z"
+            ]
+        );
+        assert!(split_words("  ").unwrap().is_empty());
+        assert!(split_words("s1 'oops").is_err());
+    }
 }

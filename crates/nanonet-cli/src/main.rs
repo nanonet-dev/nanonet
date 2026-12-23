@@ -385,6 +385,7 @@ fn command_doctor() -> nanonet::Result<()> {
         "tcpdump",
         "ovsdb-server",
         "ovs-vswitchd",
+        "ovs-ofctl",
         "xterm",
         "iptables",
         "nft",

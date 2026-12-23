@@ -1,3 +1,5 @@
+use std::process::Command;
+
 use crate::config::{LinkParams, SwitchType};
 use crate::error::{Error, Result};
 
@@ -113,11 +115,13 @@ impl Switch {
         }
     }
 
-    /// Attach a veth port to this switch and apply link shaping.
+    /// Attach a veth port to this switch and apply link shaping. `number` is
+    /// the OpenFlow port number on Open vSwitch switches.
     pub fn attach_port(
         &self,
         port_index: u32,
         iface: &str,
+        number: u16,
         mac: [u8; 6],
         params: &LinkParams,
         root: &Netlink,
@@ -134,7 +138,7 @@ impl Switch {
                 root.replace_shaping(port_index, params)?;
             }
             SwitchKind::OpenvSwitch => {
-                ovs::add_port(self.kernel_name(), iface)?;
+                ovs::add_port_with_number(self.kernel_name(), iface, Some(number))?;
                 root.set_mac(port_index, mac)?;
                 root.set_up(port_index, true)?;
                 root.disable_offloads(iface)?;
@@ -153,6 +157,39 @@ impl Switch {
                     .into(),
             )),
         }
+    }
+
+    /// Prepare an `ovs-ofctl` command for this switch. `command` is the
+    /// subcommand, optionally preceded by options; `args` follow the switch.
+    pub fn ofctl(&self, command: &[&str], args: &[&str]) -> Result<Command> {
+        match self.kind {
+            SwitchKind::OpenvSwitch => ovs::ofctl(self.kernel_name(), command, args),
+            SwitchKind::LinuxBridge => Err(Error::Unsupported(format!(
+                "switch '{}' is a Linux bridge; OpenFlow needs Open vSwitch",
+                self.name
+            ))),
+        }
+    }
+
+    /// OpenFlow flows installed in this switch, one per entry.
+    pub fn dump_flows(&self) -> Result<Vec<String>> {
+        let output = ovs::ofctl_output(self.ofctl(&["dump-flows"], &[])?)?;
+        Ok(output
+            .lines()
+            .filter(|line| line.contains("actions="))
+            .map(|line| line.trim().to_string())
+            .collect())
+    }
+
+    /// Install a flow in `ovs-ofctl` syntax, such as
+    /// `priority=10,in_port=1,actions=output:2`.
+    pub fn add_flow(&self, flow: &str) -> Result<()> {
+        ovs::ofctl_output(self.ofctl(&["add-flow"], &[flow])?).map(drop)
+    }
+
+    /// Delete the flows covered by `matching`, or every flow if `None`.
+    pub fn del_flows(&self, matching: Option<&str>) -> Result<()> {
+        ovs::ofctl_output(self.ofctl(&["del-flows"], matching.as_slice())?).map(drop)
     }
 
     pub fn delete(&self) -> Result<()> {
