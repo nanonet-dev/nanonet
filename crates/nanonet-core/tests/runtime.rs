@@ -98,6 +98,37 @@ fn concurrent_labs_with_same_node_names_are_isolated() {
 
 #[test]
 #[ignore]
+fn node_names_resolve_inside_hosts() {
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let system_hosts = fs::read("/etc/hosts").unwrap();
+    let runtime = Runtime::deploy(small_topology("names")).unwrap();
+    let host = runtime.host("t1h1").unwrap();
+
+    let ping = host.output_shell("ping -c 1 -W 2 t1h2").unwrap();
+    assert!(
+        ping.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ping.stderr)
+    );
+    let status = host.run_program("ping", &["-c", "1", "-W", "2", "t1h2"]);
+    assert!(status.unwrap().success());
+
+    // The machine's entries are kept, and its file is left untouched.
+    let inside = host.output_shell("cat /etc/hosts").unwrap().stdout;
+    assert!(inside.ends_with(&system_hosts));
+    assert_eq!(fs::read("/etc/hosts").unwrap(), system_hosts);
+
+    drop(runtime);
+    assert_eq!(fs::read_dir(root.join("netns")).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
 fn router_forwarding_is_enabled_inside_host_namespace() {
     let root = temp_root();
     unsafe {

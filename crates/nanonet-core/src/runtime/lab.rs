@@ -86,6 +86,7 @@ pub fn remove_netns_dir(path: &Path) {
     if path == base || path == Path::new("/run/netns") {
         return;
     }
+    super::hosts::remove(path);
     let _ = std::fs::remove_dir(path);
 }
 

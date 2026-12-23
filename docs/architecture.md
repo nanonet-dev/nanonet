@@ -121,6 +121,8 @@ installed.
   bridges, OVS bridges, NAT cleanup data, lab namespace directory and process
   start time.
 - `runtime/exec.rs` — `pre_exec` `setns` argv execution for `nanonet exec`.
+- `runtime/hosts.rs` — per-lab hosts file, bind-mounted over `/etc/hosts` in a
+  private mount namespace for each command so node names resolve.
 - `experiment.rs` — timed scenario parsing/execution, structured checks,
   metadata and artifact collection.
 - `nanonet-cli` — `clap` commands, signal handling, daemon HTTP API,

@@ -10,6 +10,7 @@ use crate::topology::Topology;
 mod controller;
 pub mod exec;
 mod host;
+mod hosts;
 mod lab;
 mod link;
 mod namespace;
@@ -170,6 +171,7 @@ impl Runtime {
             host.create()?;
             self.hosts.push(host);
         }
+        hosts::write(scope.netns_dir(), &host_configs)?;
 
         let default_controller = self.topology.controller().target().map(str::to_string);
         for (config, kernel_name) in switch_configs.iter().zip(bridge_kernel_names.iter()) {

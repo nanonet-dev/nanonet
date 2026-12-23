@@ -27,6 +27,7 @@ This document tracks nanonet feature coverage.
 | Host MAC | Supported | Per-host `mac` field; `--mac` sequential policy |
 | Static ARP/NDP | Supported | `--arp` / `with_static_arp(true)` |
 | Host commands / shell | Supported | `/bin/sh -c`, `setns` |
+| Node names in host commands | Supported | `h1 ping h2`; private `/etc/hosts` per command |
 | Background commands, output polling | Supported | `sendCmd`, `pollOutput`, `wait` |
 | Host `popen` | Supported | Rust `Host::spawn_program` |
 | Host CPU limits (`CPULimitedHost`) | Not implemented | |
