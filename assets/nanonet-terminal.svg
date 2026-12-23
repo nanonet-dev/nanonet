@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-label="nanonet terminal session showing validation, rootless deployment with iperf test">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-label="nanonet terminal session showing validation, deployment, a ping test between all hosts and a shell inside a host">
   <defs>
     <style>
       .bg { fill: #0d1014; }
@@ -22,7 +22,7 @@
   <text class="mono dim" x="500" y="24" text-anchor="middle" font-size="12">nanonet — quick start</text>
   <line class="line" x1="1" y1="38" x2="999" y2="38"/>
 
-  <g class="mono">
+  <g class="mono" xml:space="preserve">
     <text x="32" y="68"><tspan class="prompt">$</tspan><tspan class="text"> nanonet validate examples/topology.yaml</tspan></text>
     <text class="text" x="32" y="92">*** topology 'example': 3 host(s), 2 switch(es), 4 link(s)</text>
     <text class="dim" x="32" y="114">    host   h1 10.0.0.1/24</text>
@@ -36,16 +36,15 @@
     <text class="dim" x="32" y="290">    link   s1 &lt;-&gt; s2</text>
     <text class="ok" x="32" y="316">*** topology is valid</text>
 
-    <text x="32" y="362"><tspan class="prompt">$</tspan><tspan class="text"> nanonet --rootless up --topo single,2 --test iperf</tspan></text>
-    <text class="text" x="32" y="386">*** topology 'topology': 2 host(s), 1 switch(es), 2 link(s)</text>
-    <text class="dim" x="32" y="408">    host   h1 10.0.0.1/8</text>
-    <text class="dim" x="32" y="430">    host   h2 10.0.0.2/8</text>
-    <text class="dim" x="32" y="452">    switch s1 (linux_bridge)</text>
-    <text class="dim" x="32" y="474">    link   h1 &lt;-&gt; s1</text>
-    <text class="dim" x="32" y="496">    link   h2 &lt;-&gt; s1</text>
-    <text class="text" x="32" y="520">*** deployed 2 host(s), 1 bridge(s), 2 link(s)</text>
-    <text class="ok" x="32" y="544">*** iperf: h1 -&gt; h2: 5320.00 Mbits/sec</text>
-
-    <text class="dim" x="32" y="576" font-size="12">validate needs no root  ·  --rootless uses unprivileged user and network namespaces</text>
+    <text x="32" y="354"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up --topo single,3</tspan></text>
+    <text class="text" x="32" y="378">*** topology 'topology': 3 host(s), 1 switch(es), 3 link(s)</text>
+    <text class="dim" x="32" y="400">    ...</text>
+    <text class="text" x="32" y="422">*** deployed 3 host(s), 1 bridge(s), 3 link(s)</text>
+    <text x="32" y="450"><tspan class="prompt">nanonet&gt;</tspan><tspan class="text"> pingall</tspan></text>
+    <text class="text" x="32" y="472">*** Ping: testing all host pairs</text>
+    <text class="ok" x="32" y="494">*** Results: 3/3 passed</text>
+    <text x="32" y="522"><tspan class="prompt">nanonet&gt;</tspan><tspan class="text"> h1 bash</tspan></text>
+    <text x="32" y="546"><tspan class="prompt">root@linux:~#</tspan><tspan class="text"> hostname -I</tspan></text>
+    <text class="text" x="32" y="570">10.0.0.1</text>
   </g>
 </svg>

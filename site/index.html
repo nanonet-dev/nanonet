@@ -3,10 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>nanonet — Linux network emulator in Rust</title>
-  <meta name="description" content="nanonet is a Linux network emulator written in Rust. Hosts are network namespaces, switches are Linux or Open vSwitch bridges, and links are veth pairs shaped with HTB and netem.">
+  <title>nanonet — Linux network emulator</title>
+  <meta name="description" content="Build virtual networks on Linux with real hosts, switches and links. A Mininet-style network emulator written in Rust.">
+  <link rel="canonical" href="https://nanonet.dev/">
   <link rel="icon" href="assets/nanonet.svg" type="image/svg+xml">
   <meta name="theme-color" content="#14161a">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="nanonet">
+  <meta property="og:title" content="nanonet — Linux network emulator">
+  <meta property="og:description" content="Build virtual networks on Linux with real hosts, switches and links. A Mininet-style network emulator written in Rust.">
+  <meta property="og:url" content="https://nanonet.dev/">
+  <meta property="og:image" content="https://nanonet.dev/assets/nanonet.png">
+  <meta name="twitter:card" content="summary">
   <style>
     :root {
       color-scheme: dark;
@@ -18,83 +26,94 @@
       --accent: #7cc79c;
     }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
     body {
       margin: 0;
       min-height: 100vh;
-      padding: 2.5rem 1.25rem 3rem;
+      display: flex;
+      padding: 2rem 1.25rem;
       background: var(--bg);
       color: var(--fg);
-      font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     }
-    .page { width: 100%; max-width: 780px; margin: 0 auto; }
+    .page { width: 100%; max-width: 760px; margin: auto; text-align: center; }
+    .logo { width: 72px; height: 72px; }
+    h1 { margin: 0.5rem 0 0; font-size: clamp(2rem, 6vw, 2.6rem); letter-spacing: -0.02em; }
+    h2 {
+      margin: 2rem 0 0.6rem;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .tagline { max-width: 36rem; margin: 0.35rem auto 0; color: var(--muted); }
+    .note { max-width: 36rem; margin: 0.65rem auto 0; color: var(--muted); font-size: 0.9rem; }
+    .beta { margin-top: 1.5rem; }
     a { color: var(--accent); text-decoration: none; text-underline-offset: 2px; }
     a:hover { text-decoration: underline; }
-    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-    code { font-size: 0.9em; }
-    pre {
-      margin: 0.75rem 0 1.25rem;
-      padding: 0.9rem 1rem;
-      background: var(--card);
+
+    button { color: var(--fg); font: inherit; cursor: pointer; }
+    .tabs {
+      display: flex;
+      width: fit-content;
+      margin: 0 auto 0.6rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 0.75rem;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .tab svg {
+      width: 1.1em;
+      height: 1.1em;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .tab:hover { color: var(--fg); }
+    .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+    .install { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+    .install code, .install button {
       border: 1px solid var(--border);
       border-radius: 10px;
+      background: var(--card);
+    }
+    .install code {
+      max-width: 100%;
+      padding: 0.9rem 0.95rem;
+      font-size: 0.92rem;
       overflow-x: auto;
-      font-size: 0.84rem;
-      line-height: 1.6;
+      white-space: nowrap;
     }
-    pre code { font-size: inherit; }
-
-    header { text-align: center; padding-bottom: 1.5rem; }
-    .logo { width: 72px; height: 72px; }
-    h1 { margin: 0.4rem 0 0; font-size: clamp(2rem, 6vw, 2.5rem); letter-spacing: -0.02em; }
-    .tagline { max-width: 42rem; margin: 0.4rem auto 0; color: var(--muted); }
-    .topnav {
-      display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem 1.2rem;
-      margin-top: 1.25rem; font-size: 0.9rem;
-    }
-    .topnav a { color: var(--muted); }
-    .topnav a:hover { color: var(--fg); }
-    .topnav a.github { color: var(--accent); }
-    .topnav a.github:hover { color: var(--accent); text-decoration: underline; }
-
-    main { border-top: 1px solid var(--border); }
-    section { padding-top: 1.8rem; }
-    h2 {
-      margin: 0 0 0.65rem;
-      font-size: 1.15rem;
-      letter-spacing: -0.01em;
-    }
-    h3 { margin: 1.4rem 0 0.25rem; font-size: 0.95rem; }
-    p { margin: 0.5rem 0; }
-    .muted { color: var(--muted); }
-    ul { margin: 0.5rem 0; padding-left: 1.25rem; }
-    li { margin: 0.25rem 0; }
-
-    figure { margin: 1.5rem 0 0; }
-    figure img {
-      display: block; width: 100%; height: auto;
-      border: 1px solid var(--border); border-radius: 10px;
-    }
-    figcaption { margin-top: 0.5rem; color: var(--muted); font-size: 0.85rem; text-align: center; }
-
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 0.6rem 0; }
-    th, td { text-align: left; padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; white-space: nowrap; }
-    td code { white-space: nowrap; }
-
-    footer {
-      margin-top: 2.5rem;
-      padding-top: 1rem;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.85rem;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 0.75rem;
-    }
+    .install button { min-width: 6rem; padding: 0.7rem 1.1rem; }
+    .install button:hover { border-color: var(--accent); }
+    .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.25rem; margin: 1.75rem 0; }
+    .shot { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; }
+    footer { margin-top: 2.5rem; color: var(--muted); font-size: 0.85rem; }
     footer a { color: inherit; text-decoration: underline; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+    }
+    @media (max-width: 520px) {
+      .install code { flex: 1 1 100%; font-size: 0.82rem; }
+    }
   </style>
 </head>
 <body>
@@ -103,384 +122,111 @@
       <img class="logo" src="assets/nanonet.svg" alt="" width="72" height="72">
       <h1>nanonet</h1>
       <p class="tagline">
-        A native Linux network emulator written in Rust. Hosts are persistent network namespaces,
-        switches are Linux or Open vSwitch bridges, and links are veth pairs shaped with HTB and
-        netem.
+        Build virtual networks on Linux with real hosts, switches and links.
+        A Mininet-style network emulator written in Rust.
       </p>
-      <nav class="topnav" aria-label="Page sections">
-        <a href="#overview">Overview</a>
-        <a href="#install">Install</a>
-        <a href="#examples">Examples</a>
-        <a href="#automation">Automation</a>
-        <a href="#how">How it works</a>
-        <a href="#commands">CLI &amp; REPL</a>
-        <a href="#limits">Limits</a>
-        <a class="github" href="https://github.com/nanonet-dev/nanonet">GitHub</a>
-      </nav>
     </header>
 
     <main>
-      <section id="overview">
-        <h2>What it is</h2>
-        <p>
-          nanonet builds network testbeds directly on the Linux kernel. A topology can be
-          described in YAML, from a built-in template, or with the Rust library API; deploying it
-          creates real Linux namespaces, bridges, veth links and traffic-control rules.
-        </p>
-        <p>
-          Setup and teardown use native kernel interfaces: <code>nix</code> for namespaces and
-          mounts, rtnetlink for interfaces/addresses/routes/tc, and OVSDB JSON-RPC for Open
-          vSwitch. It does not shell out to <code>ip</code>, <code>tc</code>, <code>brctl</code>,
-          <code>ip netns</code>, or <code>ovs-vsctl</code>.
-        </p>
-        <ul>
-          <li>Hosts are persistent <code>netns</code> bind mounts under <code>/run/netns</code>.</li>
-          <li>Switches are Linux bridges in the root namespace or Open vSwitch bridges managed
-            through OVSDB, including VLAN tag/trunk configuration.</li>
-          <li>Links are veth pairs with deterministic or sequential MACs, HTB bandwidth shaping,
-            netem impairment, per-direction asymmetry and offload control.</li>
-          <li>Topologies can be YAML, Rust code or built-in templates, with a JSON schema for
-            editors and CI.</li>
-          <li>Includes an interactive shell, timed scenarios and assertions, reproducible
-            artifacts, an HTTP/JSON daemon, rootless mode, <code>doctor</code> preflight checks and
-            crash-recovery state.</li>
-          <li>Early beta (<code>v0.1.3</code>); root is required for standard deployment, while
-            <code>nanonet validate</code> needs no privileges and <code>--rootless</code> uses
-            unprivileged user and network namespaces.</li>
-        </ul>
-        <figure>
-          <img src="assets/nanonet-terminal.svg" width="1000" height="600" loading="lazy" decoding="async" alt="Example terminal output: validating a topology, deploying rootless and running an iperf test">
-          <figcaption>Validate safely, deploy rootless, run tests, then let teardown clean everything up.</figcaption>
-        </figure>
+      <section aria-labelledby="install">
+        <h2 id="install">Install</h2>
+        <div class="tabs" role="tablist" aria-label="Install method">
+          <button type="button" class="tab" role="tab" id="tab-script" aria-selected="true" aria-controls="install-panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg>
+            Script
+          </button>
+          <button type="button" class="tab" role="tab" id="tab-cargo" aria-selected="false" aria-controls="install-panel" tabindex="-1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5zM3.5 7.25L12 12l8.5-4.75M12 12v9.5"/></svg>
+            Cargo
+          </button>
+        </div>
+        <div id="install-panel" role="tabpanel" aria-labelledby="tab-script">
+          <div class="install">
+            <code id="command">curl -fsSL https://nanonet.dev/install.sh | sh</code>
+            <button type="button" id="copy" aria-label="Copy install command">Copy</button>
+            <span id="copy-status" class="sr-only" aria-live="polite"></span>
+          </div>
+          <p class="note" id="install-note">Installs a prebuilt Linux binary. No Rust required.</p>
+        </div>
+        <noscript><p class="note">With Cargo: <code>cargo install nanonet-cli</code></p></noscript>
       </section>
 
-      <section id="install">
-        <h2>Install</h2>
-        <p>Install the prebuilt CLI without Rust or Cargo:</p>
-<pre><code>curl -fsSL https://nanonet.dev/install.sh | sh</code></pre>
-        <p class="muted">
-          Supports Linux release binaries and verifies <code>SHA256SUMS</code>. Installs to
-          <code>/usr/local/bin</code>, asking for your <code>sudo</code> password if needed, or to
-          <code>~/.local/bin</code> without <code>sudo</code> access; use
-          <code>NANONET_INSTALL_DIR</code> or <code>NANONET_VERSION</code> to override. When the
-          binary is in a user directory (such as after <code>cargo install</code>), run root deployments with
-          <code>sudo "$(command -v nanonet)" ...</code> because <code>sudo</code> resets
-          <code>PATH</code>.
-        </p>
-        <p>Or install with Cargo and add the Rust library to a project:</p>
-<pre><code># CLI binary (`nanonet`)
-cargo install nanonet-cli
+      <nav class="links" aria-label="Project links">
+        <a href="https://github.com/nanonet-dev/nanonet">GitHub</a>
+        <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/index.md">Documentation</a>
+        <a href="https://github.com/nanonet-dev/nanonet/releases">Releases</a>
+      </nav>
 
-# Rust library (published as `nanonet`)
-cargo add nanonet
+      <img class="shot" src="assets/nanonet-terminal.svg" width="1000" height="600" alt="Terminal session: validating a topology, deploying three hosts, pinging between all of them and opening a shell inside h1">
 
-# or build/install from a checkout
-cargo install --path crates/nanonet-cli
-
-# Check kernel, capabilities, directories and optional tools
-nanonet doctor</code></pre>
-        <p class="muted">
-          Requirements: Linux with network namespaces, veth, bridges, <code>netem</code> and
-          <code>htb</code>; Rust 1.85+ (edition 2024) to build from source; root or
-          <code>--rootless</code> for deployment. Optional tools: <code>iperf</code>/<code>iperf3</code>
-          for throughput tests, <code>ovsdb-server</code> + <code>ovs-vswitchd</code> for OVS,
-          <code>tcpdump</code>, <code>xterm</code>, and <code>iptables</code>/<code>nft</code> for NAT
-          masquerade.
-        </p>
-      </section>
-
-      <section id="examples">
-        <h2>Examples</h2>
-
-        <h3>YAML topology</h3>
-<pre><code>name: my-lab
-ipbase: 10.10.0.0/16
-
-nodes:
-  - name: h1
-    type: Host
-    ip: 10.10.0.1
-    subnet_mask: 24
-  - name: h2
-    type: Host
-    ip: 10.10.0.2
-    subnet_mask: 24
-  - name: s1
-    type: Switch
-    switch_type: LinuxBridge
-
-links:
-  - node_a: h1
-    node_b: s1
-    bw: 10          # Mbps
-    delay: 5ms
-    loss: 1
-  - node_a: h2
-    node_b: s1</code></pre>
-
-        <h3>Validate, deploy and test</h3>
-<pre><code>nanonet validate topology.yaml
-
-# Standard deployment
-sudo nanonet up topology.yaml
-sudo nanonet up topology.yaml --test pingall
-sudo nanonet up topology.yaml --test iperf
-sudo nanonet up topology.yaml --no-repl
-
-# Unprivileged user and network namespaces
-nanonet --rootless up topology.yaml --test pingall
-
-# Run a command in a deployed host from another terminal
-sudo nanonet exec h1 -- ip addr</code></pre>
-
-        <h3>Interactive REPL</h3>
-<pre><code>nanonet&gt; nodes
-nanonet&gt; net
-nanonet&gt; h1 ping -c 3 10.10.0.2
-nanonet&gt; h1 bash              # shell inside h1; exit returns here
-nanonet&gt; pingall
-nanonet&gt; pingpair h1 h2
-nanonet&gt; iperf h1 h2 2
-nanonet&gt; link h1 s1 delay=50ms,loss=1
-nanonet&gt; link h1 s1 delay=5ms,rev_delay=25ms
-nanonet&gt; link h1 s1 down
-nanonet&gt; link h1 s1 up
-nanonet&gt; link h1 s1 clear
-nanonet&gt; stats
-nanonet&gt; metadata
-nanonet&gt; scenario examples/scenario.yaml
-nanonet&gt; artifacts /tmp/nanonet-artifacts
-nanonet&gt; exit</code></pre>
-
-        <h3>Built-in templates and flags</h3>
-<pre><code># Templates: single,n  reversed,n  linear,k[,n]  tree,depth,fanout  torus,rows,cols
-sudo nanonet up --topo single,4 --test pingall
-sudo nanonet up --topo linear,3,2 --ipbase 10.20.0.0/16
-sudo nanonet up --topo tree,2,2 --test iperf
-
-# Addressing and link defaults
-sudo nanonet up --topo single,3 \
-  --mac --arp --prefixlen 24 --link bw=100,delay=2ms,rev_delay=10ms,loss=0.5</code></pre>
-
-        <h3>Open vSwitch, VLANs and controllers</h3>
-<pre><code># Requires a running ovsdb-server and ovs-vswitchd
-sudo nanonet up examples/openvswitch.yaml \
-  --controller remote,ip=127.0.0.1,port=6653 --test pingall
-
-# Spawn a controller command instead
-sudo nanonet up examples/openvswitch.yaml \
-  --controller "cmd=/path/to/controller,ip=127.0.0.1,port=6653"
-
-# Configure OVS ports from the shell (native OVSDB transactions)
-nanonet&gt; ovs-vsctl show
-nanonet&gt; ovs-vsctl set port h1-eth1 tag=10 trunks=10,20
-nanonet&gt; dpctl show
-nanonet&gt; dpctl dump-ports</code></pre>
-        <p class="muted">
-          OVS bridges, ports, VLAN tags/trunks and controllers are managed through OVSDB
-          transactions. Use <code>ovs-vsctl show|list-br|list-ports|add-br|del-br|add-port|del-port|set-controller|set-fail-mode</code>
-          and <code>dpctl show|dump-ports</code> from the REPL to inspect or change them. OpenFlow
-          flow manipulation is not implemented.
-        </p>
-
-        <h3>NAT, IPv6 and static ARP</h3>
-<pre><code># adds nat0, sets missing host gateways, routes and forwarding
-sudo nanonet up --topo single,3 --nat \
-  --ipbase 10.10.0.0/24 --prefixlen 24
-
-# dual-stack auto-allocation + sequential MACs + static ARP/NDP
-sudo nanonet up examples/ipv6_arp.yaml --mac --arp</code></pre>
-
-        <h3>Rust library</h3>
-<pre><code>use std::time::Duration;
-use nanonet::config::{LinkParams, SwitchType};
-use nanonet::runtime::Runtime;
-use nanonet::topology::Topology;
-
-fn main() -&gt; nanonet::Result&lt;()&gt; {
-    let topology = Topology::new()
-        .with_name("rust-demo")
-        .with_ipbase("10.10.0.0/16")
-        .add_host("h1", "10.10.0.1/24", 24)
-        .add_host("h2", "10.10.0.2/24", 24)
-        .add_switch("s1", SwitchType::LinuxBridge)
-        .connect_with_params("h1", "s1", LinkParams {
-            bandwidth_kbps: Some(10_000),
-            delay: Some(Duration::from_millis(5)),
-            ..LinkParams::default()
-        })
-        .connect("h2", "s1")
-        .build()?;
-
-    let runtime = Runtime::deploy(topology)?;
-    let summary = runtime.ping_all(2);
-    println!("pingall: {}/{} passed", summary.passed, summary.total);
-
-    runtime.host("h1").unwrap().run_shell("ip addr")?;
-    // Runtime implements Drop: teardown happens automatically.
-    Ok(())
-}</code></pre>
-      </section>
-
-      <section id="automation">
-        <h2>Experiments and automation</h2>
-
-        <h3>Timed scenarios and artifacts</h3>
-<pre><code>nanonet run topology.yaml \
-  --scenario scenario.yaml \
-  --artifacts /tmp/nanonet-run</code></pre>
-<pre><code>name: link-impairment
-duration: 2s
-steps:
-  - at: 500ms
-    action: link_params
-    a: h1
-    b: s1
-    params: delay=5ms,rev_delay=10ms,loss=0
-checks:
-  - type: ping
-    source: h1
-    target: h2
-  - type: latency_max_ms
-    source: h1
-    target: h2
-    max: 120
-    samples: 4</code></pre>
-        <p class="muted">
-          <code>nanonet run</code> deploys, applies timed steps, evaluates checks, writes metadata,
-          topology, stats, link details and per-host diagnostics, then tears down. A failed check
-          exits non-zero.
-        </p>
-
-        <h3>HTTP/JSON daemon</h3>
-<pre><code>sudo nanonet serve --listen 127.0.0.1:8080
-
-curl -sS -X POST http://127.0.0.1:8080/labs \
-  -H 'Content-Type: application/yaml' \
-  --data-binary @topology.yaml
-
-curl -sS -X POST http://127.0.0.1:8080/labs/my-lab/exec \
-  -H 'Content-Type: application/json' \
-  -d '{"host":"h1","command":"ping -c 1 10.10.0.2"}'</code></pre>
-        <p class="muted">
-          Labs are owned by the daemon; deleting a lab or stopping the daemon tears down its
-          namespaces, bridges and links. A sample systemd unit is in
-          <code>packaging/nanonet.service</code>.
-        </p>
-      </section>
-
-      <section id="how">
-        <h2>How it works</h2>
-        <ul>
-          <li>
-            <strong>Namespaces:</strong> creating a host forks a short-lived child that unshares
-            <code>CLONE_NEWNET</code> and bind-mounts <code>/proc/self/ns/net</code> into
-            <code>/run/netns/&lt;name&gt;</code>. Mount propagation is made shared first, and the
-            child exit status is checked.
-          </li>
-          <li>
-            <strong>Links:</strong> each link creates a veth pair named
-            <code>&lt;node&gt;-eth&lt;port&gt;</code> (hosts start at port 0, switches at 1). Host
-            ends move with <code>IFLA_NET_NS_FD</code>; switch ends attach to a bridge with
-            <code>IFLA_MASTER</code> or become OVS ports.
-          </li>
-          <li>
-            <strong>Traffic control:</strong> bandwidth uses a root HTB qdisc with a leaf class;
-            delay, jitter, loss, corruption, reordering, duplication and queue limits are applied
-            with a netem child qdisc encoded directly via netlink attributes. Parameters can be
-            asymmetric per direction (<code>reverse</code> / <code>rev_*</code>), replaced or
-            cleared live, and GSO/TSO/GRO offload is disabled on link interfaces via ethtool ioctl.
-          </li>
-          <li>
-            <strong>Execution:</strong> host commands use <code>CommandExt::pre_exec</code> to
-            call <code>setns</code> immediately before <code>exec</code>, so the parent process
-            stays in the root namespace. There is no persistent per-host shell.
-          </li>
-          <li>
-            <strong>Open vSwitch:</strong> the Rust OVSDB client speaks JSON-RPC over the OVSDB
-            Unix socket (framing JSON objects itself) to create/delete bridges, ports and
-            interfaces, set fail modes/STP, configure VLAN tags/trunks and attach controllers.
-            Controllers can be standalone, remote targets, or spawned commands probed for
-            readiness.
-          </li>
-          <li>
-            <strong>Scenarios and daemon:</strong> the scenario runner executes timed topology
-            mutations and assertions and collects artifacts; the HTTP daemon exposes deployment,
-            exec, link changes, scenarios, stats, artifacts and teardown over a small JSON API.
-          </li>
-          <li>
-            <strong>State and cleanup:</strong> a state file is written to <code>/run/nanonet</code>
-            before touching the kernel. Teardown kills processes left in host namespaces, removes
-            root-side veth ends, deletes namespaces/bridges/OVS bridges, kills controllers and
-            restores NAT forwarding state. <code>nanonet clean</code> recovers leftovers after a
-            crash and uses process start times to avoid PID-reuse mistakes.
-          </li>
-          <li>
-            <strong>NAT:</strong> a <code>nat0</code> namespace connects to the first switch and to
-            the root namespace through an upstream veth, with routes and IPv4 forwarding. Masquerade
-            is configured with <code>iptables</code> or <code>nft</code> when available; routing and
-            forwarding itself is native.
-          </li>
-        </ul>
-      </section>
-
-      <section id="commands">
-        <h2>CLI and REPL reference</h2>
-        <table>
-          <tbody>
-            <tr><th><code>nanonet up [yaml]</code></th><td>Deploy a YAML topology or <code>--topo spec</code> and open the shell. Options include <code>--topo</code>, <code>--switch</code>, <code>--controller</code>, <code>--mac</code>, <code>--arp</code>, <code>--nat</code>, <code>--ipbase</code>, <code>--ipbase6</code>, <code>--prefixlen</code>, <code>--link</code>, <code>--test</code>, <code>--no-repl</code>, <code>--name</code>, <code>--clean</code>, <code>--noecho</code>, <code>--xterm</code>.</td></tr>
-            <tr><th><code>nanonet validate &lt;yaml&gt;</code></th><td>Parse and validate only; no kernel changes or root needed.</td></tr>
-            <tr><th><code>nanonet exec &lt;host&gt; -- &lt;cmd&gt;</code></th><td>Run a command in an already-deployed host namespace.</td></tr>
-            <tr><th><code>nanonet run &lt;yaml&gt;</code></th><td>Deploy, optionally run <code>--scenario</code>, write <code>--artifacts</code>, tear down and exit non-zero on failed checks.</td></tr>
-            <tr><th><code>nanonet serve [--listen ADDR]</code></th><td>Run the HTTP/JSON control-plane daemon.</td></tr>
-            <tr><th><code>nanonet list</code></th><td>Show running and stale deployments from state files.</td></tr>
-            <tr><th><code>nanonet clean [--force]</code></th><td>Remove resources left by an interrupted run.</td></tr>
-            <tr><th><code>nanonet doctor</code></th><td>Check kernel, capabilities, user namespaces, directories, <code>ip_forward</code>, cgroups and optional tools.</td></tr>
-            <tr><th><code>nanonet upgrade [--version TAG] [--force]</code></th><td>Download a release, verify <code>SHA256SUMS</code> and replace the current binary.</td></tr>
-            <tr><th><code>nanonet uninstall</code></th><td>Remove the installed <code>nanonet</code> binary without touching deployment state.</td></tr>
-            <tr><th><code>nanonet --rootless &lt;cmd&gt;</code></th><td>Re-exec inside <code>unshare -Urmn</code> with per-UID temporary directories.</td></tr>
-          </tbody>
-        </table>
-        <p class="muted">Selected REPL commands:</p>
-<pre><code>nodes · net · dump · links · intfs · ports · dumpNodeConnections · dumpPorts · stats · metadata
-pingall [timeout] · pingallfull [timeout] · pingpair h1 h2 · iperf h1 h2 [secs] · iperfudp h1 h2 [secs]
-link &lt;n1&gt; &lt;n2&gt; up|down|clear · link &lt;n1&gt; &lt;n2&gt; bw=10,delay=5ms,rev_delay=25ms,loss=1
-scenario &lt;file&gt; · artifacts &lt;dir&gt;
-&lt;host&gt; &lt;command...&gt; · sendCmd &lt;host&gt; &lt;cmd&gt; · pollOutput &lt;host&gt; · wait
-xterm [host...] · gterm [host...] · tcpdump &lt;host&gt; [args] · waitListening &lt;host&gt; &lt;port&gt;
-ovs-vsctl show|list-br|list-ports|add-br|del-br|add-port|del-port|set-controller|set-fail-mode
-ovs-vsctl set port &lt;port&gt; tag=10 trunks=10,20 · dpctl show|dump-ports [bridge]
-sh &lt;command&gt; · source &lt;file&gt; · time · noecho · help · exit</code></pre>
-      </section>
-
-      <section id="limits">
-        <h2>Status and limitations</h2>
-        <p>
-          nanonet is early beta software; APIs and YAML fields may change. Current gaps:
-        </p>
-        <ul>
-          <li>OpenFlow flow manipulation (<code>dpctl dump-flows</code>, <code>ovs-ofctl</code>) is not implemented; <code>dpctl show|dump-ports</code> is available.</li>
-          <li>No CPU cgroups (<code>CPULimitedHost</code>), <code>privateDirs</code>, <code>miniedit</code>, wireless emulation, or Python compatibility layer.</li>
-          <li>Host commands run on demand via <code>/bin/sh -c</code>; <code>cd</code> and variables do not persist between host commands.</li>
-          <li>NAT masquerade needs an installed <code>iptables</code> or <code>nft</code>; without one, the gateway still routes to networks reachable from the root namespace.</li>
-          <li>In <code>--rootless</code> mode, external OVS daemons and root-namespace NAT/forwarding may require real privileges.</li>
-        </ul>
-        <p class="muted">
-          More detail:
-          <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/architecture.md">architecture.md</a>,
-          <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/compatibility.md">compatibility.md</a> and
-          <a href="https://github.com/nanonet-dev/nanonet/blob/main/README.md">README.md</a>.
-        </p>
-      </section>
+      <p class="note beta">Early beta. Linux only. Usually needs root.</p>
     </main>
 
     <footer>
-      <span>MIT © 2026 nanonet contributors</span>
-      <span>
-        <a href="https://github.com/nanonet-dev/nanonet">GitHub</a> ·
-        <a href="https://github.com/nanonet-dev/nanonet/blob/main/README.md">README</a>
-      </span>
+      <a href="https://github.com/nanonet-dev/nanonet/blob/main/LICENSE">MIT licensed</a>
     </footer>
   </div>
+  <script>
+    const methods = {
+      'tab-script': {
+        command: 'curl -fsSL https://nanonet.dev/install.sh | sh',
+        note: 'Installs a prebuilt Linux binary. No Rust required.',
+      },
+      'tab-cargo': {
+        command: 'cargo install nanonet-cli',
+        note: 'Builds from source. Requires Rust 1.85+.',
+      },
+    };
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const panel = document.getElementById('install-panel');
+    const command = document.getElementById('command');
+    const note = document.getElementById('install-note');
+    const copy = document.getElementById('copy');
+    const status = document.getElementById('copy-status');
+    let timer;
+
+    function resetCopy() {
+      clearTimeout(timer);
+      copy.textContent = 'Copy';
+      status.textContent = '';
+    }
+
+    function select(tab) {
+      for (const other of tabs) {
+        other.setAttribute('aria-selected', String(other === tab));
+        other.tabIndex = other === tab ? 0 : -1;
+      }
+      panel.setAttribute('aria-labelledby', tab.id);
+      command.textContent = methods[tab.id].command;
+      note.textContent = methods[tab.id].note;
+      resetCopy();
+    }
+
+    for (const [index, tab] of tabs.entries()) {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const step = event.key === 'ArrowRight' ? 1 : -1;
+        const next = tabs[(index + step + tabs.length) % tabs.length];
+        select(next);
+        next.focus();
+      });
+    }
+
+    copy.addEventListener('click', async () => {
+      resetCopy();
+      try {
+        await navigator.clipboard.writeText(command.textContent);
+        copy.textContent = 'Copied';
+        status.textContent = 'Install command copied.';
+      } catch {
+        window.getSelection().selectAllChildren(command);
+        copy.textContent = 'Selected';
+        status.textContent = 'Clipboard unavailable. The command is selected; copy it manually.';
+      }
+      timer = setTimeout(resetCopy, 2000);
+    });
+  </script>
 </body>
 </html>

@@ -17,7 +17,7 @@
 > **Beta:** APIs and topology formats may still change between releases.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/nanonet-dev/nanonet/refs/heads/main/assets/nanonet-terminal.svg" alt="nanonet terminal session: validate a topology, deploy rootless and run an iperf test" width="880">
+  <img src="https://raw.githubusercontent.com/nanonet-dev/nanonet/refs/heads/main/assets/nanonet-terminal.svg" alt="nanonet terminal session: validate a topology, deploy one, ping between all hosts and open a shell inside a host" width="880">
 </p>
 
 <p align="center">

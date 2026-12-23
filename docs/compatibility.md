@@ -91,3 +91,14 @@ This document tracks nanonet feature coverage.
 | `source`, `sh`, `time`, `noecho`, `exit` | Supported | |
 | `miniedit` GUI | Not implemented | |
 | Wireless / radio emulation | Not implemented | Out of scope for this repository |
+
+## Limitations
+
+- nanonet is early beta software; the Rust API and YAML fields may change
+  between releases.
+- `cd` and shell variables do not persist between host commands. Open a shell
+  with `h1 bash` to keep them.
+- Without `iptables` or `nft`, `--nat` cannot masquerade; the gateway still
+  routes to networks reachable from the root namespace.
+- With `--rootless`, using the system's Open vSwitch and reaching outside
+  networks through NAT may need real privileges.
