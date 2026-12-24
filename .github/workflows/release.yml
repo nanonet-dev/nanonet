@@ -71,11 +71,9 @@ jobs:
               sys.exit(f"release tag must look like vX.Y.Z, got {tag!r}")
           expected = tag[1:]
 
-          core = tomllib.loads(pathlib.Path("crates/nanonet-core/Cargo.toml").read_text())
-          cli = tomllib.loads(pathlib.Path("crates/nanonet-cli/Cargo.toml").read_text())
-          core_version = core["package"]["version"]
-          cli_version = cli["package"]["version"]
-          dep_version = cli["dependencies"]["nanonet"]["version"]
+          workspace = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]
+          version = workspace["package"]["version"]
+          dep_version = workspace["dependencies"]["nanonet"]["version"]
           lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
           locked = {
               pkg["name"]: pkg["version"]
@@ -84,19 +82,17 @@ jobs:
           }
 
           errors = []
-          if core_version != expected:
-              errors.append(f"nanonet version {core_version} != tag {expected}")
-          if cli_version != expected:
-              errors.append(f"nanonet-cli version {cli_version} != tag {expected}")
+          if version != expected:
+              errors.append(f"workspace version {version} != tag {expected}")
           if dep_version != expected:
-              errors.append(f"nanonet-cli dependency nanonet = {dep_version} != tag {expected}")
+              errors.append(f"workspace dependency nanonet = {dep_version} != tag {expected}")
           for name in ("nanonet", "nanonet-cli"):
               if locked.get(name) != expected:
                   errors.append(f"Cargo.lock has {name} {locked.get(name)} != tag {expected}")
 
           if errors:
               sys.exit("\n".join(errors))
-          print(f"release version {expected} matches both crates and Cargo.lock")
+          print(f"release version {expected} matches Cargo.toml and Cargo.lock")
           PY
 
       - uses: actions/download-artifact@v4

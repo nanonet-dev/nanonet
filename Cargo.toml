@@ -4,3 +4,10 @@ members = [
     "crates/nanonet-cli",
 ]
 resolver = "2"
+
+# Keep both versions equal: Cargo cannot reuse one for the other.
+[workspace.package]
+version = "0.1.5"
+
+[workspace.dependencies]
+nanonet = { version = "0.1.5", path = "crates/nanonet-core" }

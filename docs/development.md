@@ -97,7 +97,7 @@ fail instead. Set it locally to be sure that everything ran.
 ## Publishing a release
 
 Releases are automated by `.github/workflows/release.yml` when a `vX.Y.Z` tag is
-pushed. The workflow verifies that both crate versions, the CLI's `nanonet`
+pushed. The workflow verifies that the workspace version, the `nanonet`
 dependency version and `Cargo.lock` all match the tag, runs all CI checks,
 builds static (musl) Linux release tarballs for x86-64 and ARM64, publishes
 `nanonet` then `nanonet-cli` to crates.io, retries CLI publish while the
@@ -111,15 +111,15 @@ releases; rerun the install script once to update them.
 
 ### Prepare a release
 
-1. Bump the version in `crates/nanonet-core/Cargo.toml`, the version and
-   `nanonet` dependency version in `crates/nanonet-cli/Cargo.toml`, and refresh
-   `Cargo.lock` (for example with `cargo check --workspace`).
+1. Bump the two versions in the root `Cargo.toml` (`[workspace.package]` and the
+   `nanonet` entry in `[workspace.dependencies]`; both crates inherit them) and
+   refresh `Cargo.lock` with `cargo check --workspace`.
 2. Commit and push the version bump to `main` and wait for CI to pass.
 3. Tag the release and push the tag:
 
 ```bash
-git tag v0.1.5
-git push origin v0.1.5
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 ### crates.io authentication
@@ -146,5 +146,4 @@ cargo publish -p nanonet
 cargo publish -p nanonet-cli
 ```
 
-Keep versions in `crates/nanonet-core/Cargo.toml` and the `nanonet` dependency
-version in `crates/nanonet-cli/Cargo.toml` aligned.
+Keep the two versions in the root `Cargo.toml` equal.
