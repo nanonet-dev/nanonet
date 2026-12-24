@@ -136,10 +136,18 @@ fn release_arch() -> nanonet::Result<&'static str> {
 }
 
 /// Pick the archive for this architecture and its checksum. Releases up to
-/// 0.1.4 only have a glibc build; later ones are static and run everywhere.
+/// 0.1.5 named archives after the Rust target: 0.1.5 has a static musl build,
+/// older ones only a glibc build.
 fn select_asset(checksums: &str, tag: &str, arch: &str) -> Option<(String, String)> {
-    ["musl", "gnu"].iter().find_map(|libc| {
-        let asset = format!("nanonet-{tag}-{arch}-unknown-linux-{libc}.tar.gz");
+    let short_arch = if arch == "aarch64" { "arm64" } else { arch };
+    [
+        format!("linux-{short_arch}"),
+        format!("{arch}-unknown-linux-musl"),
+        format!("{arch}-unknown-linux-gnu"),
+    ]
+    .into_iter()
+    .find_map(|platform| {
+        let asset = format!("nanonet-{tag}-{platform}.tar.gz");
         let checksum = checksum_for_asset(checksums, &asset)?;
         Some((asset, checksum))
     })
@@ -362,24 +370,31 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *other.tar.gz
     }
 
     #[test]
-    fn prefers_static_archives_and_accepts_older_releases() {
-        let line = |fill: &str, arch: &str, libc: &str| {
-            format!(
-                "{}  nanonet-v1.0.0-{arch}-unknown-linux-{libc}.tar.gz\n",
-                fill.repeat(64)
-            )
+    fn selects_current_and_older_archive_names() {
+        let line = |fill: &str, platform: &str| {
+            format!("{}  nanonet-v1.0.0-{platform}.tar.gz\n", fill.repeat(64))
         };
-        let old = line("a", "x86_64", "gnu");
-        let new = format!("{old}{}", line("b", "x86_64", "musl"));
         let select = |sums: &str, arch: &str| select_asset(sums, "v1.0.0", arch);
+        let found = |fill: &str, platform: &str| {
+            Some((format!("nanonet-v1.0.0-{platform}.tar.gz"), fill.repeat(64)))
+        };
 
-        let (asset, checksum) = select(&new, "x86_64").unwrap();
-        assert!(asset.ends_with("-musl.tar.gz"));
-        assert_eq!(checksum, "b".repeat(64));
-        let (asset, checksum) = select(&old, "x86_64").unwrap();
-        assert!(asset.ends_with("-gnu.tar.gz"));
-        assert_eq!(checksum, "a".repeat(64));
-        assert_eq!(select(&new, "aarch64"), None);
+        let current = line("a", "linux-arm64") + &line("b", "linux-x86_64");
+        assert_eq!(select(&current, "aarch64"), found("a", "linux-arm64"));
+        assert_eq!(select(&current, "x86_64"), found("b", "linux-x86_64"));
+
+        // 0.1.5 has both names; older releases only the gnu one.
+        let gnu = line("c", "aarch64-unknown-linux-gnu");
+        let both = format!("{gnu}{}", line("d", "aarch64-unknown-linux-musl"));
+        assert_eq!(
+            select(&both, "aarch64"),
+            found("d", "aarch64-unknown-linux-musl")
+        );
+        assert_eq!(
+            select(&gnu, "aarch64"),
+            found("c", "aarch64-unknown-linux-gnu")
+        );
+        assert_eq!(select(&both, "x86_64"), None);
     }
 
     #[test]

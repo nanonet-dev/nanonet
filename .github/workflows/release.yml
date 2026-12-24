@@ -21,8 +21,10 @@ jobs:
       matrix:
         include:
           - arch: x86_64
+            target: x86_64-unknown-linux-musl
             runner: ubuntu-24.04
-          - arch: aarch64
+          - arch: arm64
+            target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -33,7 +35,8 @@ jobs:
       - name: Build and package
         env:
           # Static, so one binary runs on every distribution.
-          TARGET: ${{ matrix.arch }}-unknown-linux-musl
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
         run: |
           rustup target add "$TARGET"
           cargo build --release --locked --bin nanonet --target "$TARGET"
@@ -41,7 +44,7 @@ jobs:
           test "$("$binary" --version)" = "nanonet ${GITHUB_REF_NAME#v}"
           mkdir -p dist/stage
           cp "$binary" README.md LICENSE dist/stage/
-          tar -czf "dist/nanonet-${GITHUB_REF_NAME}-${TARGET}.tar.gz" -C dist/stage .
+          tar -czf "dist/nanonet-${GITHUB_REF_NAME}-linux-${ARCH}.tar.gz" -C dist/stage .
       - uses: actions/upload-artifact@v4
         with:
           name: nanonet-${{ matrix.arch }}
@@ -105,13 +108,9 @@ jobs:
       - name: Write checksums
         run: |
           cd dist
-          for arch in x86_64 aarch64; do
-            name="nanonet-${GITHUB_REF_NAME}-${arch}-unknown-linux"
-            # `nanonet upgrade` up to 0.1.4 only looks for the gnu name. The
-            # static binary works there too.
-            cp "$name-musl.tar.gz" "$name-gnu.tar.gz"
-            sha256sum "$name-musl.tar.gz" "$name-gnu.tar.gz"
-          done > SHA256SUMS
+          sha256sum \
+            "nanonet-${GITHUB_REF_NAME}-linux-arm64.tar.gz" \
+            "nanonet-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Authenticate with crates.io (trusted publishing)

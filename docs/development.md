@@ -104,8 +104,10 @@ builds static (musl) Linux release tarballs for x86-64 and ARM64, publishes
 crates.io index updates, and creates a GitHub Release with the tarballs and
 `SHA256SUMS`.
 
-Each tarball is also published under its old `-linux-gnu` name, because
-`nanonet upgrade` up to 0.1.4 only looks for that one.
+Tarballs are named `nanonet-vX.Y.Z-linux-arm64.tar.gz` and
+`nanonet-vX.Y.Z-linux-x86_64.tar.gz`. Releases up to 0.1.5 used Rust target
+names instead, so `nanonet upgrade` in those versions cannot find newer
+releases; rerun the install script once to update them.
 
 ### Prepare a release
 

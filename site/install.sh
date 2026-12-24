@@ -34,8 +34,8 @@ case "$(uname -s)" in
 esac
 
 case "$(uname -m)" in
-    x86_64|amd64) ARCH="x86_64" ;;
-    aarch64|arm64) ARCH="aarch64" ;;
+    x86_64|amd64) ARCH="x86_64"; OLD_ARCH="x86_64" ;;
+    aarch64|arm64) ARCH="arm64"; OLD_ARCH="aarch64" ;;
     *) fail "unsupported architecture: $(uname -m)" ;;
 esac
 
@@ -76,11 +76,11 @@ printf 'Downloading nanonet %s (%s)...\n' "$TAG" "$ARCH"
 curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$BASE_URL/SHA256SUMS" \
     || fail "could not download SHA256SUMS"
 
-# Releases up to 0.1.4 only have a glibc build (gnu); later ones have a static
-# build (musl) that runs on every distribution.
+# Releases up to 0.1.5 named archives after the Rust target: 0.1.5 has a static
+# build (musl), older ones only a glibc build (gnu).
 expected=""
-for libc in musl gnu; do
-    ASSET="nanonet-${TAG}-${ARCH}-unknown-linux-${libc}.tar.gz"
+for platform in "linux-${ARCH}" "${OLD_ARCH}-unknown-linux-musl" "${OLD_ARCH}-unknown-linux-gnu"; do
+    ASSET="nanonet-${TAG}-${platform}.tar.gz"
     expected="$(awk -v file="$ASSET" '
         {
             name = $2
