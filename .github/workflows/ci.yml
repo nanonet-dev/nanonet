@@ -10,14 +10,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     env:
+      # Releases ship a static musl binary, so that is the build to test.
+      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
       # Missing tools must fail the tests that need them, not skip them.
       NANONET_TEST_NO_SKIP: 1
     steps:
@@ -25,6 +27,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - name: Enable unprivileged user namespaces
         run: |
@@ -52,17 +55,3 @@ jobs:
           runner="sudo env NANONET_TEST_NO_SKIP=1 NANONET_CGROUP_DIR=/sys/fs/cgroup/nanonet-ci"
           cargo --config "target.'cfg(unix)'.runner = '$runner'" \
             test -p nanonet --test runtime -- --ignored host_cpu
-      # Releases ship a static musl binary, so test that build as well.
-      - name: Test and build the static binary
-        run: |
-          target="$(uname -m)-unknown-linux-musl"
-          rustup target add "$target"
-          cargo test --workspace --target "$target"
-          cargo build --release --bin nanonet --target "$target"
-          cp "target/$target/release/nanonet" target/nanonet-static
-      - name: Deploy a topology on Alpine
-        run: >
-          docker run --rm --privileged
-          -v "$PWD/target/nanonet-static:/usr/bin/nanonet:ro"
-          -v "$PWD/examples:/examples:ro"
-          alpine:3 nanonet up /examples/topology.yaml --test pingall

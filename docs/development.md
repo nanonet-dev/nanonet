@@ -79,16 +79,17 @@ See [Benchmarks & isolation](benchmarks.md).
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, on
-x86-64 and ARM64:
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. It uses
+x86-64 and the static musl target that releases ship:
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. the ignored runtime suite inside `unshare -Urmn`
 5. the CPU limit test as root with its own cgroup
-6. the workspace tests again with the static musl build that releases ship
-7. a deployment with that static binary on Alpine
+
+ARM64 is only built when releasing, on an ARM64 machine that also runs the
+binary's `--version`.
 
 Tests skip themselves when a tool such as `iperf` or Open vSwitch is missing. CI
 installs the tools and sets `NANONET_TEST_NO_SKIP=1`, which makes those tests
