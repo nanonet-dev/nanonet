@@ -51,5 +51,8 @@ Complete runnable files live in [`../examples`](../examples):
 | [`scenario.yaml`](../examples/scenario.yaml) | Timed scenario with checks and packet capture |
 | [`openflow_scenario.yaml`](../examples/openflow_scenario.yaml) | Scenario that adds and deletes OpenFlow flows |
 
+A starting point for Rust code is
+[`example1.rs`](../crates/nanonet-core/examples/example1.rs).
+
 The JSON Schema for topology files is at
 [`../schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json).
