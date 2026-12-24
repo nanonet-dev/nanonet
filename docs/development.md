@@ -111,16 +111,28 @@ releases; rerun the install script once to update them.
 
 ### Prepare a release
 
-1. Bump the two versions in the root `Cargo.toml` (`[workspace.package]` and the
-   `nanonet` entry in `[workspace.dependencies]`; both crates inherit them) and
-   refresh `Cargo.lock` with `cargo check --workspace`.
-2. Commit and push the version bump to `main` and wait for CI to pass.
-3. Tag the release and push the tag:
+Releases are made with
+[`cargo-release`](https://github.com/crate-ci/cargo-release), configured in
+`release.toml`. Install it once:
 
 ```bash
-git tag vX.Y.Z
-git push origin vX.Y.Z
+cargo install cargo-release --locked
 ```
+
+Then, from an up-to-date `main` with no uncommitted changes and passing CI:
+
+```bash
+cargo release patch            # dry run: shows what would happen
+cargo release patch --execute  # e.g. 0.1.5 -> 0.1.6
+```
+
+Use `minor`, `major` or an exact version instead of `patch` as needed. The
+command updates both versions in the root `Cargo.toml` (the crates inherit them)
+and `Cargo.lock`, commits, tags `vX.Y.Z`, and pushes the commit and the tag. The
+tag starts the release workflow.
+
+If the workflow's checks fail, nothing has been published: fix the problem on
+`main` and release the next version.
 
 ### crates.io authentication
 

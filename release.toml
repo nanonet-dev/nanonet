@@ -1,0 +1,9 @@
+# Configuration for `cargo release`, see docs/development.md.
+allow-branch = ["main"]
+# Both crates share one version, one commit and one tag.
+shared-version = true
+tag-name = "v{{version}}"
+tag-message = "nanonet {{tag_name}}"
+pre-release-commit-message = "Bump version to {{version}}"
+# Pushing the tag starts release.yml, which publishes to crates.io.
+publish = false
