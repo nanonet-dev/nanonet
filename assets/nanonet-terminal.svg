@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-label="nanonet terminal session showing validation, deployment, a ping test between all hosts and a shell inside a host">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 772" width="1000" height="772" role="img" aria-label="nanonet terminal session showing validation, deployment, a ping test between all hosts and a shell inside a host">
   <defs>
     <style>
       .bg { fill: #0d1014; }
@@ -8,13 +8,14 @@
       .dot-y { fill: #6b5a35; }
       .dot-g { fill: #356b4b; }
       .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+      text { white-space: pre; }
       .dim { fill: #6f7882; }
       .text { fill: #d6dae0; }
       .prompt { fill: #7cc79c; }
       .ok { fill: #7cc79c; }
     </style>
   </defs>
-  <rect class="bg" x="1" y="1" width="998" height="598" rx="12" fill="#0d1014" stroke="#2c313a"/>
+  <rect class="bg" x="1" y="1" width="998" height="770" rx="12" fill="#0d1014" stroke="#2c313a"/>
   <path class="bar" d="M1 12 Q1 1 12 1 H988 Q999 1 999 12 V38 H1 Z"/>
   <circle class="dot-r" cx="24" cy="20" r="5"/>
   <circle class="dot-y" cx="42" cy="20" r="5"/>
@@ -36,15 +37,23 @@
     <text class="dim" x="32" y="290">    link   s1 &lt;-&gt; s2</text>
     <text class="ok" x="32" y="316">*** topology is valid</text>
 
-    <text x="32" y="354"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up --topo single,3</tspan></text>
-    <text class="text" x="32" y="378">*** topology 'topology': 3 host(s), 1 switch(es), 3 link(s)</text>
-    <text class="dim" x="32" y="400">    ...</text>
-    <text class="text" x="32" y="422">*** deployed 3 host(s), 1 bridge(s), 3 link(s)</text>
-    <text x="32" y="450"><tspan class="prompt">nanonet&gt;</tspan><tspan class="text"> pingall</tspan></text>
-    <text class="text" x="32" y="472">*** Ping: testing all host pairs</text>
-    <text class="ok" x="32" y="494">*** Results: 3/3 passed</text>
-    <text x="32" y="522"><tspan class="prompt">nanonet&gt;</tspan><tspan class="text"> h1 bash</tspan></text>
-    <text x="32" y="546"><tspan class="prompt">root@linux:~#</tspan><tspan class="text"> hostname -I</tspan></text>
-    <text class="text" x="32" y="570">10.0.0.1</text>
+    <text x="32" y="354"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up examples/topology.yaml</tspan></text>
+    <text class="text" x="32" y="378">*** topology 'example': 3 host(s), 2 switch(es), 4 link(s)</text>
+    <text class="dim" x="32" y="400">    host   h1 10.0.0.1/24</text>
+    <text class="dim" x="32" y="422">    host   h2 10.0.0.2/24</text>
+    <text class="dim" x="32" y="444">    host   h3 10.0.0.3/24</text>
+    <text class="dim" x="32" y="466">    switch s1 (linux_bridge)</text>
+    <text class="dim" x="32" y="488">    switch s2 (linux_bridge)</text>
+    <text class="dim" x="32" y="510">    link   h1 &lt;-&gt; s1</text>
+    <text class="dim" x="32" y="532">    link   h2 &lt;-&gt; s2</text>
+    <text class="dim" x="32" y="554">    link   h3 &lt;-&gt; s1</text>
+    <text class="dim" x="32" y="576">    link   s1 &lt;-&gt; s2</text>
+    <text class="text" x="32" y="602">*** deployed 3 host(s), 2 bridge(s), 4 link(s)</text>
+    <text x="32" y="626"><tspan class="prompt">nanonet&gt;</tspan><tspan class="text"> pingall</tspan></text>
+    <text class="text" x="32" y="648">*** Ping: testing all host pairs</text>
+    <text class="ok" x="32" y="670">*** Results: 3/3 passed</text>
+    <text x="32" y="694"><tspan class="prompt">nanonet&gt;</tspan><tspan class="text"> h1 bash</tspan></text>
+    <text x="32" y="718"><tspan class="prompt">root@linux:~#</tspan><tspan class="text"> hostname -I</tspan></text>
+    <text class="text" x="32" y="742">10.0.0.1</text>
   </g>
 </svg>
