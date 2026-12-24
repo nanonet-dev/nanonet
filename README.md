@@ -35,7 +35,7 @@ curl -fsSL https://nanonet.dev/install.sh | sh
 The installer verifies the binary's SHA-256 checksum and installs it to
 `/usr/local/bin`, asking for your `sudo` password if needed.
 
-With Cargo (Rust 1.85+):
+With Cargo (Rust 1.95+):
 
 ```bash
 cargo install nanonet-cli   # the `nanonet` command

@@ -2,7 +2,7 @@
 name = "nanonet"
 version.workspace = true
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 description = "A lightweight, high-performance network emulator written natively in Rust"
 license = "MIT"
 repository = "https://github.com/nanonet-dev/nanonet"
@@ -15,7 +15,7 @@ futures-util = "0.3"
 ipnet = "2"
 libc = "0.2"
 nix = { version = "0.32", features = ["sched", "mount", "process", "user", "signal"] }
-rtnetlink = "0.23"
+rtnetlink = "0.24"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"

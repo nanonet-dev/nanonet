@@ -23,7 +23,7 @@ jobs:
       # Missing tools must fail the tests that need them, not skip them.
       NANONET_TEST_NO_SKIP: 1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

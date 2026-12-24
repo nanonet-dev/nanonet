@@ -460,17 +460,17 @@ fn parse_ping_stats(text: &str, default_count: u32) -> PingStats {
                 }
             }
         }
-        if let Some((_, rest)) = lowercase.split_once("min/avg/max") {
-            if let Some((_, values)) = rest.split_once('=') {
-                let values = values.split_whitespace().next().unwrap_or("");
-                let parts: Vec<Option<f64>> =
-                    values.split('/').map(|p| p.parse::<f64>().ok()).collect();
-                if parts.len() >= 3 {
-                    stats.rtt_min_ms = parts[0];
-                    stats.rtt_avg_ms = parts[1];
-                    stats.rtt_max_ms = parts[2];
-                    stats.rtt_mdev_ms = parts.get(3).copied().flatten();
-                }
+        if let Some((_, rest)) = lowercase.split_once("min/avg/max")
+            && let Some((_, values)) = rest.split_once('=')
+        {
+            let values = values.split_whitespace().next().unwrap_or("");
+            let parts: Vec<Option<f64>> =
+                values.split('/').map(|p| p.parse::<f64>().ok()).collect();
+            if parts.len() >= 3 {
+                stats.rtt_min_ms = parts[0];
+                stats.rtt_avg_ms = parts[1];
+                stats.rtt_max_ms = parts[2];
+                stats.rtt_mdev_ms = parts.get(3).copied().flatten();
             }
         }
     }

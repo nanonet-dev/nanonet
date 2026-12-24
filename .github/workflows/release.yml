@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build and package
         env:
@@ -45,7 +45,7 @@ jobs:
           mkdir -p dist/stage
           cp "$binary" README.md LICENSE dist/stage/
           tar -czf "dist/nanonet-${GITHUB_REF_NAME}-linux-${ARCH}.tar.gz" -C dist/stage .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nanonet-${{ matrix.arch }}
           path: dist/*.tar.gz
@@ -57,7 +57,7 @@ jobs:
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
@@ -95,7 +95,7 @@ jobs:
           print(f"release version {expected} matches Cargo.toml and Cargo.lock")
           PY
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: nanonet-*
           path: dist

@@ -2,7 +2,7 @@
 name = "nanonet-cli"
 version.workspace = true
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 description = "Command-line interface for nanonet, a native Rust network emulator"
 license = "MIT"
 repository = "https://github.com/nanonet-dev/nanonet"

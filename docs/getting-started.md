@@ -35,7 +35,7 @@ cargo add nanonet
 Requirements:
 
 - Linux with network namespaces, veth, Linux bridges, `netem` and `htb`.
-- Rust 1.85+ (edition 2024) when building from source.
+- Rust 1.95+ (edition 2024) when building from source.
 - `CAP_NET_ADMIN` and `CAP_SYS_ADMIN` for deployment, or `--rootless` on
   kernels with unprivileged user and network namespaces.
 - Optional: `ping` (`iputils-ping`), `iperf` or `iperf3`, Open vSwitch
