@@ -117,6 +117,10 @@ use `nanonet --rootless up topology.yaml` instead. If `sudo` cannot find
 Full index: [docs/index.md](docs/index.md). Ready-to-run topologies and
 scenarios are in [`examples/`](examples).
 
+## Contact
+
+[contact@nanonet.dev](mailto:contact@nanonet.dev)
+
 ## Development
 
 ```bash
