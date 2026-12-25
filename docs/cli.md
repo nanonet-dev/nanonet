@@ -11,12 +11,15 @@ nanonet exec <host> -- <cmd...>        Run a command in a deployed host
 nanonet list                           Show running and stale topologies
 nanonet clean [--force]                Remove resources left by a crash
 nanonet run <TOPOLOGY.yaml> [OPTIONS]  Deploy, run scenario, collect artifacts, tear down
-nanonet serve [--listen ADDR]          Run the HTTP/JSON control-plane daemon
+nanonet serve [OPTIONS]                Run the HTTP/JSON daemon
 nanonet doctor                         Check kernel, capabilities and tools
-nanonet upgrade [--version TAG] [--force]  Replace this binary with a release build
+nanonet upgrade [OPTIONS]              Replace this binary with a release build
 nanonet uninstall                      Remove the installed binary
-nanonet --rootless <command>           Re-exec inside an unprivileged user namespace
+nanonet --rootless <command>           Run a command without root
 ```
+
+Commands that deploy or enter a lab need root: use `sudo` or `--rootless`.
+`nanonet <command> --help` shows the options of each command.
 
 ### `nanonet validate`
 
@@ -25,41 +28,43 @@ interface-name checks) without root and without changing the kernel.
 
 ### `nanonet up`
 
-Deploys a YAML topology or built-in template and opens the interactive shell.
+Deploys a YAML topology or a [template](#templates) and opens the
+[interactive shell](#interactive-shell). Leaving the shell tears the topology down.
 
 | Option | Description |
 |---|---|
-| `--topo <spec>` | Build a template instead of a YAML file: `single,n`, `reversed,n`, `linear,k[,n]`, `tree,depth,fanout`, `torus,rows,cols` |
-| `--switch lxbr\|ovs` | Switch backend (`linuxbridge` default, `openvswitch`) |
-| `--controller <spec>` | `none`, `default`/`standalone`, `remote,ip=...,port=...`, `cmd=...` |
+| `--topo <spec>` | Use a [template](#templates) instead of a YAML file |
+| `--switch lxbr\|ovs` | Use Linux bridges or Open vSwitch for every switch, replacing the types in the file |
+| `--controller <spec>` | OpenFlow controller; see [Controller specifications](#controller-specifications) |
 | `--mac` | Sequential MAC addresses |
 | `--arp` | Static ARP/NDP entries for all host pairs |
 | `--nat` | Add a NAT gateway node `nat0` connected to the first switch |
 | `--ipbase <CIDR>` | Override the IPv4 allocation range |
 | `--ipbase6 <CIDR>` | Set the IPv6 allocation range |
 | `--prefixlen <n>` | Override host prefix length |
-| `--link <spec>` | Default link parameters, e.g. `tc,bw=10,delay=5ms,loss=1` |
+| `--link <spec>` | Shape every link the same way, replacing the values in the file, e.g. `bw=10,delay=5ms`. `rev_*` keys are ignored here |
 | `--test pingall\|pingpair\|iperf` | Run a test after deployment, then tear down |
 | `--no-repl` | Deploy and tear down immediately |
 | `--name <name>` | Override the topology name |
-| `--clean` | Clean stale resources before deploying |
-| `--noecho` | Start with command echo disabled |
+| `--clean` | Only remove stale resources, like `nanonet clean`, and exit without deploying |
+| `--noecho` | Do not print commands run by `source` |
 | `--xterm` | Open an xterm window for every host |
 
-If `nanonet` is installed under `~/.cargo/bin` or `~/.local/bin` and `sudo` cannot find it, run it
-as `sudo "$(command -v nanonet)" ...`.
+If `sudo` cannot find `nanonet`, see
+[Troubleshooting](troubleshooting.md#sudo-nanonet-command-not-found).
 
 ### `nanonet exec`
 
-Runs an argv command in an already-deployed host namespace using `setns`
-directly (no `ip netns exec` wrapper). The host namespace is resolved through
-state files, so deployments using custom `NANONET_NETNS_DIR` are reachable from
-another terminal:
+Runs a command in a host of a running lab, from another terminal:
 
 ```bash
 sudo nanonet exec h1 -- ip addr
 sudo nanonet exec h1 -- ping -c 3 10.10.0.2
 ```
+
+The command is not run through a shell; for pipes and redirection, use
+`sh -c '...'`. Node names work as in the shell: `ping h2`. Labs started
+with `--rootless` [cannot be reached](operations.md#rootless-mode) with `exec`.
 
 ### `nanonet list` and `nanonet clean`
 
@@ -71,10 +76,10 @@ against PID reuse.
 
 ### `nanonet run`
 
-Non-interactive experiment runner:
+Runs an experiment without interaction:
 
 ```bash
-nanonet run topology.yaml \
+sudo nanonet run topology.yaml \
   --scenario scenario.yaml \
   --artifacts /tmp/nanonet-run
 ```
@@ -82,22 +87,20 @@ nanonet run topology.yaml \
 Options: `--scenario <file>`, `--artifacts <dir>`, `--ipbase <CIDR>`,
 `--name <name>`. It deploys, runs the scenario steps/checks, writes artifacts,
 prints PASS/FAIL lines for each check, tears down and exits non-zero if any
-check fails. See [Experiments & scenarios](experiments.md).
+check fails. See [Experiments](experiments.md).
 
 ### `nanonet serve`
 
-Runs the HTTP/JSON control plane: host/lab deploy, exec, link changes,
-scenarios, stats, artifacts and teardown. It listens on a private Unix socket by
-default; `--listen <address>` with `--token-file <file>` uses TCP instead. See
-[HTTP daemon API](daemon.md) for
-endpoints and request examples.
+Runs a daemon that deploys and controls labs through a JSON API. It listens on a
+private Unix socket by default; `--listen <address>` with `--token-file <file>`
+uses TCP instead. See [HTTP daemon](daemon.md).
 
 ### `nanonet doctor`
 
-Prints `[ok]` / `[warn]` / `[fail]` checks for kernel release, capabilities,
-user namespaces, namespace/state directory writability, `ip_forward`, cgroup v2,
-optional tools and the OVSDB socket. Missing deployment prerequisites fail;
-optional tools only warn.
+Checks privileges, user namespaces, directories, cgroup v2, optional tools and the
+Open vSwitch socket. Each line is `[ok]`, `[warn]` or `[fail]`. Missing optional
+tools are only warnings; the command exits non-zero if something prevents
+deployment.
 
 ### `nanonet upgrade`
 
@@ -117,9 +120,8 @@ if the binary is in a root-owned directory.
 
 ### Global `--rootless`
 
-`nanonet --rootless <command>` re-executes inside `unshare -Urmn`, sets
-per-UID temporary `NANONET_NETNS_DIR` / `NANONET_RUN_DIR` unless already set and
-prevents recursive re-execution. See [Operations & packaging](operations.md).
+Runs the command inside an unprivileged user namespace, so it needs no root. See
+[Rootless mode](operations.md#rootless-mode) for requirements and limits.
 
 ## Templates
 
@@ -127,7 +129,7 @@ prevents recursive re-execution. See [Operations & packaging](operations.md).
 |---|---|
 | `single,n` | `n` hosts attached to one switch |
 | `reversed,n` | `n` hosts attached in reverse order to one switch |
-| `linear,k,n` | `k` switches in a line with `n` hosts per switch (default `n=1`) |
+| `linear,k[,n]` | `k` switches in a line with `n` hosts per switch (default 1) |
 | `tree,depth,fanout` | Tree of switches with the given depth and fanout |
 | `torus,rows,cols` | Torus grid of switches |
 
@@ -167,7 +169,7 @@ the same controller at the same time need different `dpid` values.
 
 ## Link parameter specs
 
-Used by `--link`, REPL `link`, scenario steps and the daemon `links` endpoint:
+Used by `--link`, the shell's `link` command, scenario steps and the daemon:
 
 ```text
 bw=10,delay=5ms,jitter=1ms,loss=1,corrupt=0.1,reorder=2,duplicate=0.5,max_queue_size=50
@@ -184,14 +186,20 @@ unspecified symmetric fields:
 bw=10,delay=5ms,loss=1,rev_bw=2,rev_delay=25ms
 ```
 
+See [Link shaping](measurement.md) for what each direction means.
+
 Durations accept `ns`, `us`/`µs`, `ms`, `s`/`sec`; bare numbers mean
 milliseconds. Percentages are 0-100.
 
 ## Interactive shell
 
-Host commands are `/<host> <command...>` and are interpreted with `/bin/sh -c`
-inside the host namespace, so pipes, redirection and shell syntax work. There is
-no persistent shell per host.
+Start a line with a host name to run a command in that host, for example
+`h1 ping -c 3 h2`. Commands run through `/bin/sh -c`, so pipes and redirection
+work, and node names resolve to their addresses. Each command gets a new shell:
+`cd` and variables do not carry over to the next one. For that,
+[open a shell inside the host](#open-a-shell-inside-a-host).
+
+Command history is saved in `~/.nanonet_history`.
 
 | Command | Description |
 |---|---|
@@ -215,19 +223,19 @@ no persistent shell per host.
 | `<host> <command...>` | Run a command inside a host namespace |
 | `sendCmd <host> <command...>` | Start a command in the background |
 | `pollOutput <host>` | Show new output from a background command |
-| `wait` | Wait for background commands to finish |
+| `wait` | Wait for all background commands to finish; Ctrl-C stops waiting |
 | `xterm [host...]` / `gterm [host...]` | Open terminal windows inside hosts |
 | `tcpdump <host> [args...]` | Run tcpdump inside a host namespace |
 | `waitListening <host> <port> [timeout]` | Wait for a host TCP port to listen |
 | `ovs-vsctl show\|list-br\|list-ports\|add-br\|del-br\|add-port\|del-port\|set-controller\|del-controller\|set-fail-mode` | Manage OVS through OVSDB |
-| `ovs-vsctl set port <port> tag=<id> trunks=<a,b>` | Configure OVS VLAN tag/trunks (`none`/`clear` removes) |
+| `ovs-vsctl set port <port> tag=<id> trunks=<a,b>` | Set the VLAN tag or trunks of a port (`none` removes them) |
 | `dpctl show\|dump-ports [switch]` | Show OVS bridge information |
 | `dpctl dump-flows [switch]` | Show OpenFlow flows of one or all OVS switches |
 | `dpctl add-flow <switch> <flow>` | Add an OpenFlow flow |
 | `dpctl del-flows <switch> [match]` | Delete matching flows, or all of them |
 | `ovs-ofctl [options] <command> <switch> [args...]` | Run any `ovs-ofctl` command on a switch |
 | `sh <command...>` | Run a command in the root namespace |
-| `source <file>` | Execute a list of REPL commands |
+| `source <file>` | Run shell commands from a file |
 | `time` / `noecho` | Toggle command timing / sourced-command echo |
 | `help` | Show command help |
 | `exit` / `quit` / Ctrl-D | Tear down and exit |
@@ -238,6 +246,19 @@ is not a terminal (for example a piped script), Ctrl-C tears down and exits.
 
 Leaving the nanonet shell tears down the topology and removes namespaces,
 bridges, veths, OVS bridges, controllers and state files.
+
+### Open vSwitch names
+
+`dpctl` and `ovs-ofctl` take switch names from the topology, such as `s1`.
+`ovs-vsctl` works on Open vSwitch directly and needs the real names, which have a
+[prefix per lab](benchmarks.md#running-labs-side-by-side): `ovs-vsctl list-br`
+shows bridges and `ports` shows ports.
+
+```text
+nanonet> ports
+s1         1:n19ef7-s1-eth1 2:n19ef7-s1-eth2
+nanonet> ovs-vsctl set port n19ef7-s1-eth1 tag=10
+```
 
 ### OpenFlow flows
 
@@ -252,7 +273,7 @@ nanonet> dpctl dump-flows s1
 nanonet> ovs-ofctl dump-ports s1
 ```
 
-- Port numbers are the ones shown by `ports`: `s1-eth2` is port 2.
+- Port numbers are the ones shown by `ports`: `2:n19ef7-s1-eth2` is port 2.
 - Quote flows that contain spaces.
 - Without a controller, switches start with one `actions=NORMAL` flow that makes
   them learning switches. `dpctl del-flows s1` removes it too, so the switch
@@ -296,7 +317,8 @@ your real filesystem.
 
 - `NANONET_NETNS_DIR`: base namespace directory (default `/run/netns`)
 - `NANONET_RUN_DIR`: state directory (default `/run/nanonet`)
+- `NANONET_CGROUP_DIR`: cgroup for [CPU limits](operations.md#cpu-limits) (default
+  `/sys/fs/cgroup/nanonet`)
 - `NANONET_OVS_DB_SOCK`: OVSDB socket path (default
   `/var/run/openvswitch/db.sock`, fallback `/run/openvswitch/db.sock`)
-- `NANONET_ROOTLESS`: internal marker set by `--rootless`
 - `RUST_LOG`: tracing filter for diagnostics (e.g. `RUST_LOG=nanonet=debug`)

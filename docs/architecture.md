@@ -19,7 +19,8 @@ interface addresses through `Host::add_address_to_interface`.
   protocol** directly over `/var/run/openvswitch/db.sock` (or
   `NANONET_OVS_DB_SOCK`) to create bridges, ports, interfaces, controllers,
   fail modes and port VLAN tag/trunk settings, then manages veth ports and
-  traffic shaping natively. `ovs-vsctl` and `ovs-ofctl` are not invoked.
+  traffic shaping natively. It never runs `ovs-vsctl`; only the optional OpenFlow
+  flow commands run `ovs-ofctl`.
 
 ### Controllers and SDN
 
@@ -46,8 +47,8 @@ latency, jitter, packet loss, corruption, reordering, duplication and
 `max_queue_size` use a **netem** leaf (`TCA_OPTIONS` encoded directly, with no
 `tc` subprocess). GSO/TSO/GRO offloads are disabled with ethtool ioctls so
 shaping is not bypassed by segmentation offload. Link shaping can be replaced or
-cleared at runtime (`set_link_params`, `set_link_params_directional` / REPL
-`link ... clear`); see [Shaping & measurement](measurement.md).
+cleared at runtime (`set_link_params`, `set_link_params_directional` or the shell's
+`link ... clear`); see [Link shaping](measurement.md).
 
 ### Addressing, VLANs, NAT and state
 
@@ -56,7 +57,7 @@ cleared at runtime (`set_link_params`, `set_link_params_directional` / REPL
 - Deterministic hashed or sequential MAC policy (`--mac`); static ARP/NDP
   entries (`--arp`).
 - OVS access VLAN tags and trunk lists on switch-side link ports (`vlan`,
-  `vlan_trunks`, `ovs::set_port_vlan`, REPL `ovs-vsctl set port ...`).
+  `vlan_trunks`, `ovs::set_port_vlan`, shell `ovs-vsctl set port ...`).
 - NAT gateway node (`nat0`) with an upstream veth to the root namespace,
   topology route, forwarding, and saved/restored `ip_forward`. Masquerade is
   configured with `iptables` or `nft` when available; routing/forwarding itself
@@ -67,15 +68,15 @@ cleared at runtime (`set_link_params`, `set_link_params_directional` / REPL
   ends explicitly.
 - Each deployment gets a lab-scoped namespace directory and prefixed kernel
   names for root-namespace resources, allowing concurrent labs with identical
-  topology node names. See [Benchmarks & isolation](benchmarks.md).
+  topology node names. See [Performance and isolation](benchmarks.md).
 
 ### Native invariants
 
 Production setup and teardown does not invoke `ip`, `tc`, `brctl`, `ip netns`,
 `ovs-vsctl`, or `ovs-ofctl`. OVSDB is spoken natively. The only subprocesses
 are user workloads (`ping`, `iperf`, `/bin/sh -c ...`, `xterm`, `tcpdump`,
-spawned controllers) and optional `iptables`/`nft` for NAT masquerade when
-installed.
+spawned controllers), `ovs-ofctl` for OpenFlow flow commands, and `iptables` or
+`nft` for NAT masquerade when installed.
 
 ## Layers
 
@@ -211,19 +212,6 @@ on teardown.
 
 ## Tests
 
-Unit tests cover parsing, validation, address allocation, templates, controllers,
-state serialization, directional shaping, netem/HTB encoding, OVSDB value/VLAN
-helpers and scenarios. CLI smoke tests deploy without root inside a user
-namespace, including NAT, static ARP/MAC, scenarios/artifacts, daemon health,
-rootless re-exec, OVS with a private `ovsdb-server`/`ovs-vswitchd` and VLAN
-ports, and iperf. Root integration tests (ignored by default) cover namespace
-process cleanup, gateway/ARP configuration, forwarding, link shaping
-accuracy/reset, concurrent lab isolation and NAT forwarding restoration:
-
-```bash
-unshare -Urmn cargo test -p nanonet --test runtime -- --ignored --test-threads=1
-```
-
-The environment overrides `NANONET_NETNS_DIR`, `NANONET_RUN_DIR` and
-`NANONET_OVS_DB_SOCK` exist for this test workflow; production defaults are
-`/run/netns`, `/run/nanonet` and `/var/run/openvswitch/db.sock`.
+Unit tests cover parsing, validation, address allocation and the netlink and OVSDB
+encodings. CLI smoke tests and the runtime suite deploy real topologies inside user
+namespaces, without root. See [Development](development.md#test-commands).

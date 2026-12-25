@@ -1,6 +1,7 @@
-# Compatibility matrix
+# Compatibility
 
-This document tracks nanonet feature coverage.
+What nanonet supports, for readers who know Mininet or want to check for a feature.
+The [limitations](#limitations) are at the end.
 
 ## Topologies
 
@@ -34,8 +35,8 @@ This document tracks nanonet feature coverage.
 | `privateDirs` / host mounts | Not implemented | |
 | Linux bridge switch | Supported | Default backend |
 | Open vSwitch switch | Supported | Native OVSDB JSON-RPC |
-| OVS fail mode / STP / controller | Supported | via OVSDB and REPL |
-| OVS VLAN/tag/trunk configuration | Supported | YAML `vlan` / `vlan_trunks`, `ovs::set_port_vlan`, REPL `ovs-vsctl set port` |
+| OVS fail mode / STP / controller | Supported | Via OVSDB and the shell |
+| OVS VLAN/tag/trunk configuration | Supported | YAML `vlan` / `vlan_trunks`, `ovs::set_port_vlan`, shell `ovs-vsctl set port` |
 | Controllers (standalone/none/remote) | Supported | Fail mode standalone/secure |
 | Stable datapath IDs | Supported | From the switch name or YAML `dpid` |
 | Spawned external controller process | Supported | Readiness probe + teardown |
@@ -67,17 +68,17 @@ This document tracks nanonet feature coverage.
 | NAT gateway (`--nat`) | Partial | Native `nat0`, veth, routes, forwarding; masquerade requires optional `iptables`/`nft` |
 | Crash recovery state + `clean` | Supported | `/run/nanonet`, PID start-time validation |
 | Namespace process cleanup on teardown | Supported | Kills processes in host netns |
-| Graceful REPL teardown on signals | Supported | SIGTERM; SIGINT only with non-terminal input |
-| Ctrl-C stops the current REPL command | Supported | Topology and background commands keep running |
+| Clean teardown on signals | Supported | SIGTERM; SIGINT only with non-terminal input |
+| Ctrl-C stops the current shell command | Supported | Topology and background commands keep running |
 | Library Ctrl-C/SIGKILL leftovers | Supported via `nanonet clean` | Provisional state written before deploy |
 
-## CLI and REPL
+## CLI and shell
 
 | Feature | Status | Notes |
 |---|---|---|
 | `up`, `validate`, `exec`, `list`, `clean`, `run`, `serve`, `doctor`, `upgrade`, `uninstall` | Supported | |
-| CLI `--topo`, `--switch`, `--controller`, `--macro`-style flags | Supported | See the [CLI reference](cli.md) |
-| `--mac`, `--arp`, `--nat`, `--prefixlen`, `--link`, `--clean`, `--noecho`, `--xterm` | Supported | |
+| `--topo`, `--switch`, `--controller` | Supported | See the [CLI reference](cli.md) |
+| `--mac`, `--arp`, `--nat`, `--prefixlen`, `--link`, `--noecho`, `--xterm` | Supported | |
 | `--test pingall`, `pingpair`, `iperf` | Supported | |
 | `nodes`, `net`, `dump`, `links`, `intfs`, `ports` | Supported | |
 | `pingall`, `pingallfull`, `pingpair` | Supported | |
@@ -102,5 +103,5 @@ This document tracks nanonet feature coverage.
   with `h1 bash` to keep them.
 - Without `iptables` or `nft`, `--nat` cannot masquerade; the gateway still
   routes to networks reachable from the root namespace.
-- With `--rootless`, using the system's Open vSwitch and reaching outside
-  networks through NAT may need real privileges.
+- With `--rootless`, `nanonet exec`, the system's Open vSwitch and Internet access
+  through NAT are not available. See [Rootless mode](operations.md#rootless-mode).

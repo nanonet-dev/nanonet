@@ -99,24 +99,17 @@ use `nanonet --rootless up topology.yaml` instead. If `sudo` cannot find
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [Getting started](docs/getting-started.md) | Requirements, first deployment, shell, templates and tests |
-| [YAML reference](docs/yaml-reference.md) | Nodes, links, addressing and shaping |
-| [CLI and shell](docs/cli.md) | Every command, option and shell command |
-| [Rust library](docs/library.md) | Building and controlling topologies from Rust |
-| [Experiments](docs/experiments.md) | Scenarios, checks, captures and artifacts |
-| [HTTP daemon](docs/daemon.md) | JSON API to control labs remotely |
-| [Operations](docs/operations.md) | Rootless mode, containers, systemd and CI |
-| [Architecture](docs/architecture.md) | How nanonet uses the kernel and Open vSwitch |
-| [Shaping and measurement](docs/measurement.md) | Link direction semantics and accuracy |
-| [Benchmarks](docs/benchmarks.md) | Deployment speed and running labs side by side |
-| [Compatibility](docs/compatibility.md) | Supported features and limitations |
-| [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |
+- [Getting started](docs/getting-started.md): install, deploy and explore a first
+  topology
+- [YAML reference](docs/yaml-reference.md) and
+  [CLI and shell reference](docs/cli.md)
+- [Rust library](docs/library.md): build and control topologies from Rust
+- [Experiments](docs/experiments.md): timed scenarios, checks and artifacts
+- [Troubleshooting](docs/troubleshooting.md): common errors and fixes
 
-Full index: [docs/index.md](docs/index.md). Ready-to-run topologies and
-scenarios are in [`examples/`](examples), and Rust programs in
-[`examples/rust/`](examples/rust).
+[All documentation](docs/README.md) also covers the HTTP daemon, rootless mode,
+containers and how nanonet works. Ready-to-run topologies and scenarios are in
+[`examples/`](examples), and Rust programs in [`examples/rust/`](examples/rust).
 
 ## Contact
 

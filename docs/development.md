@@ -14,11 +14,12 @@ nanonet/
 │   │   └── src/runtime/         # Namespaces, rtnetlink, hosts, switches, OVSDB,
 │   │                            # controllers, tc/netem/HTB, NAT, state, exec, lab scope
 │   └── nanonet-cli/             # CLI published as `nanonet-cli`, binary `nanonet`
-├── docs/                        # Guides and reference documentation
+├── docs/                        # Documentation; README.md is the index
 ├── examples/                    # YAML topology and scenario examples
 │   └── rust/                    # Programs that use the Rust library (not published)
 ├── packaging/                   # systemd service unit
 ├── schema/                      # JSON Schema for topology files
+├── site/                        # nanonet.dev website and install script
 ├── Dockerfile
 └── README.md
 ```
@@ -63,20 +64,11 @@ the delegated-cgroup command from [CPU limits](operations.md#cpu-limits) with
 - `NANONET_ROOTLESS` — internal marker set by `--rootless`
 - `RUST_LOG` — tracing filter
 
-Production runs should use the defaults; the overrides exist for tests and
-rootless/user-namespace workflows.
+Normal use does not need them; they exist for tests and rootless setups.
 
 ## Benchmarks
 
-```bash
-mkdir -p /tmp/nanonet-bench/netns /tmp/nanonet-bench/run
-unshare -Urmn env \
-  NANONET_NETNS_DIR=/tmp/nanonet-bench/netns \
-  NANONET_RUN_DIR=/tmp/nanonet-bench/run \
-  cargo run --release -p nanonet --example bench -- 50
-```
-
-See [Benchmarks & isolation](benchmarks.md).
+See [Measure deployment time](benchmarks.md#measure-deployment-time).
 
 ## CI
 

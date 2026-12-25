@@ -1,43 +1,46 @@
 # Performance and isolation
 
-## Deployment performance
+## Measure deployment time
 
-nanonet reuses one rtnetlink socket per namespace for the lifetime of a
-deployment, configures host namespaces in parallel, and drives all sockets from
-a shared Tokio runtime. Link creation moves each host endpoint into its
-namespace and renames it to the topology-facing name (`h1-eth0`), while all
-root-namespace resources receive a short deployment prefix.
-
-Measure deployment and teardown time for a single-switch star topology:
+The `bench` example deploys one switch with the given number of hosts and prints
+how long deployment and teardown take. From a checkout, without root:
 
 ```bash
 mkdir -p /tmp/nanonet-bench/netns /tmp/nanonet-bench/run
 unshare -Urmn env \
   NANONET_NETNS_DIR=/tmp/nanonet-bench/netns \
   NANONET_RUN_DIR=/tmp/nanonet-bench/run \
-  cargo run -p nanonet --example bench -- 50
+  cargo run --release -p nanonet --example bench -- 50
 ```
 
-The example prints `deploy_ms` and `teardown_ms`. Run with an optimized build
-(`--release`) when comparing machines (add `--release` after `cargo` before
-`run`).
+```text
+hosts=50 links=50 deploy_ms=... teardown_ms=...
+```
 
-## Concurrent labs and isolation
+Results depend on the kernel and the machine, so only compare runs from the same
+one.
 
-Each deployment allocates:
+To keep deployment fast, nanonet talks to the kernel directly instead of starting
+`ip` and `tc` processes, reuses one netlink socket per namespace and configures
+hosts in parallel.
 
-- a lab-scoped namespace directory beneath `NANONET_NETNS_DIR`
-  (`<base>/<topology>-<pid>-<token>-<counter>/<host>`);
-- a short five-hex-digit prefix (`nXXXXX-`) for bridges, switch-side veths, OVS
-  bridges, temporary veths and NAT upstream interfaces created in the root
-  namespace;
-- a state file recording the lab namespace directory and kernel resource names.
+## Running labs side by side
 
-This lets multiple deployments use the same topology node names (`h1`, `s1`, …)
-at the same time. Names that would exceed the 15-character Linux interface
-limit are replaced with a stable hash of the friendly name, while host-side
-interfaces inside each namespace keep their friendly `<node>-eth<port>` names.
+Several labs can run at the same time, even with the same node names. Each
+deployment gets:
 
-The ignored integration test `concurrent_labs_with_same_node_names_are_isolated`
-verifies two simultaneous deployments with identical node names and separate
-address ranges.
+- its own directory for host namespaces;
+- a prefix such as `n19ef7-` for everything it creates in the root namespace:
+  bridges, switch ports and NAT interfaces;
+- its own state file, so `nanonet clean` can remove one lab without touching the
+  others.
+
+Interfaces inside hosts keep their plain names (`h1-eth0`). Prefixed names that
+would exceed Linux's 15-character limit are replaced with a hash.
+
+Two things are not isolated:
+
+- `nanonet exec h1` finds hosts by name only. If several running labs have an
+  `h1`, it uses one of them.
+- Labs that share an OpenFlow controller need different
+  [datapath IDs](cli.md#datapath-ids).

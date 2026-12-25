@@ -29,15 +29,28 @@ Then `sudo nanonet up topology.yaml` works directly, as does
 
 ## `not running as root`
 
-Deployment needs `CAP_NET_ADMIN` and `CAP_SYS_ADMIN`, or an unprivileged user
-namespace. Either run with `sudo`, use `nanonet --rootless ...`, or run inside:
+Deploying needs root. Use `sudo`, or `nanonet --rootless ...` where the kernel
+allows it. `nanonet doctor` shows what is available, and `nanonet validate` always
+works without root.
+
+## `--rootless` fails with `Operation not permitted`
+
+The system does not allow unprivileged user namespaces. Ubuntu 23.10 and later
+restrict them through AppArmor. To allow them until the next reboot, for every
+program:
 
 ```bash
-unshare -Urmn ...
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 ```
 
-`nanonet validate` works without root. Run `nanonet doctor` to see which
-capabilities and directories are available.
+This turns off a security protection; using `sudo nanonet` instead avoids that.
+
+## `nanonet exec` cannot find or enter a host
+
+- `host namespace 'h1' is not deployed`: the lab is not running, or it was started
+  by another user. Use `sudo` for both commands and check `sudo nanonet list`.
+- `Invalid argument` with `--rootless`: `exec` cannot enter rootless labs. See
+  [Rootless mode](operations.md#rootless-mode).
 
 ## Namespace directory not writable
 
@@ -49,19 +62,21 @@ per-UID temporary directories. With `sudo`, defaults are `/run/netns` and
 sudo env NANONET_NETNS_DIR=/run/netns NANONET_RUN_DIR=/run/nanonet nanonet up topology.yaml
 ```
 
-## `namespace 'h1' already exists` or stale resources
+## Leftovers from a crash
+
+If nanonet was killed, namespaces and bridges can stay behind. List and remove them:
 
 ```bash
 sudo nanonet list
 sudo nanonet clean
 ```
 
-`clean` skips topologies whose owning process is still alive unless `--force`
-is passed. Process start times are recorded to avoid PID-reuse false positives.
+`clean` skips labs that are still running, unless you pass `--force`.
 
-## OVS errors
+## Open vSwitch errors
 
-Start `ovsdb-server` and `ovs-vswitchd` on the host, or point
+Make sure that Open vSwitch is installed and running (on Debian and Ubuntu, the
+`openvswitch-switch` package and service), or point
 `NANONET_OVS_DB_SOCK` at a private OVSDB socket. `nanonet doctor` reports the
 configured socket path and whether it exists. VLAN settings (`vlan`,
 `vlan_trunks`) require an Open vSwitch switch; Linux bridges reject them.
@@ -78,22 +93,20 @@ The NAT node, routes and forwarding are native. For masquerade install
 `iptables` or `nft`; without either, the NAT gateway can still route to networks
 reachable from the root namespace that have return routes.
 
-## Links look slower / faster than configured
+## Links look slower or faster than configured
 
 - `delay` is one-way per direction, so symmetric `delay: 5ms` gives about 10 ms
   RTT per link.
-- GSO/TSO/GRO offloads are disabled automatically on link interfaces by nanonet;
-  virtualized or loaded hosts can add scheduling noise.
-- See [Shaping & measurement](measurement.md) for expected tolerances and
-  accuracy tests.
+- Busy or virtual machines add noise. See [Accuracy](measurement.md#accuracy).
+- Changing a link replaces all its parameters: `link h1 s1 delay=5ms` also removes
+  an earlier `bw`.
 
 ## Scenario check failures
 
-`nanonet run` prints PASS/FAIL detail per check and writes `scenario.json`
-when `--artifacts` is used. Run the same topology interactively with
-`nanonet up` and inspect `stats`, `<host> ip addr`, or `scenario <file>` to
-debug. Check that scenario step timestamps are non-decreasing and `duration`
-is not shorter than the last step.
+Deploy the same topology with `nanonet up`, run `scenario <file>` in the shell and
+look around with `stats` and `<host> ip addr`. If a check fails right after a flow
+or link change, set `duration` a little later than the last step to give the
+network time to settle.
 
 ## Debug logging
 

@@ -1,34 +1,33 @@
-# Operations, packaging and rootless use
+# Operations
 
 ## Preflight checks
 
-Run `nanonet doctor` before deploying on a new machine. It reports:
-
-- kernel release and effective `CAP_NET_ADMIN` / `CAP_SYS_ADMIN`;
-- availability of unprivileged user and network namespaces;
-- writability of the namespace and state directories;
-- `ip_forward` and cgroup v2 availability;
-- optional tools (`ping`, `iperf`/`iperf3`, `tcpdump`, OVS binaries, `xterm`,
-  `iptables`/`nft`) and the OVSDB socket.
-
-Missing optional tools are warnings; missing deployment prerequisites are
-failures and make the command exit non-zero.
+Run [`nanonet doctor`](cli.md#nanonet-doctor) before deploying on a new machine. It
+exits non-zero if something prevents deployment. Run it the way you will deploy,
+with or without `sudo`, because the results differ.
 
 ## Rootless mode
 
-Add the global `--rootless` flag to any deployment command:
+`--rootless` deploys without root:
 
 ```bash
 nanonet --rootless up examples/topology.yaml
 nanonet --rootless run examples/topology.yaml --scenario examples/scenario.yaml
 ```
 
-nanonet re-executes itself inside `unshare -Urmn` and defaults
-`NANONET_NETNS_DIR` / `NANONET_RUN_DIR` to temporary per-UID directories unless
-they are already set. This requires a kernel with unprivileged user and network
-namespaces enabled. Not every feature is available in a user namespace:
-external OVS daemons and root-namespace NAT/forwarding may need real
-privileges.
+nanonet restarts itself in a new user namespace with `unshare -Urmn` and keeps its
+files in a temporary directory per user, unless `NANONET_NETNS_DIR` and
+`NANONET_RUN_DIR` are set. The kernel must allow unprivileged user namespaces;
+`nanonet doctor` checks this.
+
+Each rootless command gets a new, separate namespace, which has some consequences:
+
+- `nanonet exec` cannot enter a rootless lab from another terminal. Use
+  `h1 bash`, `xterm h1` or `sendCmd` in the lab's own shell.
+- The lab is cut off from your real network, so `--nat` gives no Internet access.
+- The system's Open vSwitch cannot be used. Point `NANONET_OVS_DB_SOCK` at one
+  running in the same namespace instead.
+- CPU limits need a delegated cgroup, as described below.
 
 ## CPU limits
 
@@ -79,22 +78,42 @@ docker run --rm --privileged -v "$PWD/examples:/examples" nanonet \
 ```
 
 `--privileged` (or equivalent capabilities and a writable `/run`) is required
-to create namespaces, veth pairs, bridges and qdiscs.
+to create namespaces, veth pairs, bridges and qdiscs. The image has no `ip` command,
+so `h1 ip addr` and the per-host files in artifacts need `iproute2` added to it.
 
-## Daemon service
+## systemd service
 
-`packaging/nanonet.service` starts `nanonet serve` on its Unix socket with
-`CAP_NET_ADMIN` and `CAP_SYS_ADMIN`. See [`daemon.md`](daemon.md) for the API.
+[`packaging/nanonet.service`](../packaging/nanonet.service) runs the
+[HTTP daemon](daemon.md) on its default Unix socket. It expects the binary in
+`/usr/local/bin`. From a checkout:
+
+```bash
+sudo install -m 0644 packaging/nanonet.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nanonet
+```
 
 ## Editor schema
 
-`schema/nanonet-topology.schema.json` describes the YAML topology format
-(nodes, links, directional `reverse` shaping, traffic-control fields and
-addressing). Point editors or CI validators at it for completion and
-validation. `nanonet validate <file>` remains the authoritative semantic check.
+[`schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json)
+gives editors completion and error checking for topology files. With the YAML
+language server, used by VS Code and others, add this as the first line of a file:
 
-## CI
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nanonet-dev/nanonet/main/schema/nanonet-topology.schema.json
+```
 
-`.github/workflows/ci.yml` runs formatting, clippy, workspace tests (including
-Open vSwitch), the user-namespace integration suite, the CPU limit test and a
-release build. Releases run the same checks first.
+The schema does not catch everything: `nanonet validate` has the final word.
+
+## CI pipelines
+
+`nanonet run` and `nanonet up --test` exit non-zero on failure, so they work as test
+steps. For example, in GitHub Actions:
+
+```yaml
+- run: curl -fsSL https://nanonet.dev/install.sh | sh
+- run: sudo nanonet run topology.yaml --scenario scenario.yaml --artifacts results
+```
+
+The runner needs `ping`, plus `iperf` for throughput checks and `tcpdump` for
+captures.

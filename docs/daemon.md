@@ -1,10 +1,14 @@
-# HTTP daemon API
+# HTTP daemon
 
-`nanonet serve` runs a lightweight HTTP/1.1 JSON control plane. Labs are owned by the daemon; deleting a lab or stopping the
-daemon tears its resources down.
+`nanonet serve` lets other programs deploy and control labs through a JSON API over
+HTTP/1.1. Labs belong to the daemon: stopping it tears all of them down.
 
 All responses are JSON. Errors use the shape `{"error": "..."}` with an
 appropriate 4xx/5xx status.
+
+The daemon handles one request at a time. A long command or scenario blocks all
+others, including `/health`, until it finishes. Request bodies need a
+`Content-Length` header and can be up to 4 MiB.
 
 ## Access
 
@@ -56,7 +60,7 @@ commands and service files need `--token-file`.
 |---|---|---|
 | `GET` | `/health` | Liveness and version |
 | `GET` | `/labs` | List deployed labs |
-| `POST` | `/labs` | Deploy a topology (request body is YAML; optional `X-Lab-Id` header) |
+| `POST` | `/labs` | Deploy a topology (request body is YAML) |
 | `GET` | `/labs/:id` | Lab metadata and links |
 | `DELETE` | `/labs/:id` | Tear down and remove a lab |
 | `GET` | `/labs/:id/stats` | Per-link-endpoint counters |
@@ -80,6 +84,9 @@ Response (`201 Created`):
 {"id":"example","hosts":3,"switches":2,"links":4,"topology_hash":"..."}
 ```
 
+The lab ID is the topology name. To choose another, for example to deploy the same
+file twice, send an `X-Lab-Id` header. An ID already in use returns `409`.
+
 ### Run a command
 
 ```bash
@@ -88,6 +95,12 @@ sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
   -H 'Content-Type: application/json' \
   -d '{"host":"h1","command":"ping -c 1 10.0.0.2"}'
 ```
+
+```json
+{"success":true,"code":0,"stdout":"PING 10.0.0.2 ...","stderr":""}
+```
+
+A command that fails still returns `200`; check `success` or `code`.
 
 ### Change a link
 
@@ -98,7 +111,9 @@ sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
   -d '{"a":"h1","b":"s1","params":"delay=20ms,rev_delay=5ms,loss=1"}'
 ```
 
-Use `state` instead of `params` to set `up`, `down` or `clear`.
+`params` takes a [link parameter spec](cli.md#link-parameter-specs). To enable or
+disable the link or remove its shaping, send `"state":"up"`, `"down"` or `"clear"`
+instead.
 
 ### Run a scenario
 
@@ -109,6 +124,12 @@ sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
   --data-binary @examples/scenario.yaml
 ```
 
+```json
+{"passed":true,"results":[{"name":"check 1: ping h1 -> h2","passed":true,"detail":"reachable"}]}
+```
+
+See [Experiments](experiments.md) for the format. Failed checks also return `200`.
+
 ### Collect artifacts
 
 ```bash
@@ -118,7 +139,15 @@ sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
   -d '{"dir":"/tmp/nanonet-artifacts"}'
 ```
 
-## Deployment notes
+The directory is created on the machine running the daemon.
 
-Use `packaging/nanonet.service` as a starting systemd unit. It uses the default
-Unix socket.
+### Delete a lab
+
+```bash
+sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
+  -X DELETE http://localhost/labs/example
+```
+
+## Run as a service
+
+See [systemd service](operations.md#systemd-service).

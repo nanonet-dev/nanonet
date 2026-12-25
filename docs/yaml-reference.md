@@ -23,10 +23,9 @@ nodes:
     type: Host
     ip: 10.10.0.1
     subnet_mask: 24
-    ipv6: fd00:1::10
-    gateway: 10.10.0.254
+    gateway: 10.10.0.2
     mac: 02:00:00:00:00:01
-    forwarding: false
+    cpu: 0.5
 
   - name: h2
     type: Host
@@ -34,7 +33,7 @@ nodes:
 
   - name: r1
     type: Host
-    ip: 10.10.0.2
+    ip: 10.10.0.2/24
     forwarding: true
 
   - name: s1
@@ -62,8 +61,15 @@ links:
 
   - node_a: h2
     node_b: s1
+    vlan: 10
+
+  - node_a: r1
+    node_b: s1
     vlan_trunks: [10, 20]
 ```
+
+This shows as many fields as possible; most topologies need only a few. For a
+minimal one, see [Getting started](getting-started.md#create-a-topology).
 
 ## Top-level fields
 
@@ -73,8 +79,8 @@ links:
 | `ipbase` | No | IPv4 CIDR for automatic host allocation (default `10.0.0.0/8`) |
 | `ipbase6` | No | IPv6 CIDR for automatic host allocation |
 | `arp` | No | Install static ARP/NDP entries for all host pairs (default `false`) |
-| `nat` | No | Add a NAT gateway `nat0` connected to the first switch |
-| `controller` | No | Controller spec: `none`, `default`, `remote,ip=...,port=...`, `cmd=...` |
+| `nat` | No | Add a NAT gateway `nat0` connected to the first switch (default `false`) |
+| `controller` | No | [Controller](cli.md#controller-specifications) for all Open vSwitch switches |
 | `nodes` | Yes | Host and switch definitions |
 | `links` | No | Links between nodes |
 
@@ -85,19 +91,19 @@ links:
 | `name` | Yes | Unique node name (letters, digits, `.`, `_`, `-`; max 64 chars) |
 | `type` | No | `Host` or `Switch`; inferred if omitted (`switch_type` implies `Switch`) |
 | `ip` | No | IPv4 or IPv6 address; CIDR suffix such as `10.0.0.1/24` overrides `subnet_mask` |
-| `ipv6` | No | Explicit IPv6 address |
-| `subnet_mask` | No | Prefix length (default `8`); also used for IPv6 when `ipv6` is set |
+| `ipv6` | No | IPv6 address, without a prefix length |
+| `subnet_mask` | No | Prefix length (default `8`). If set, it also applies to an explicit `ipv6`, which otherwise uses `64` |
 | `gateway` | No | Default gateway address installed in the host namespace |
 | `mac` | No | Explicit MAC address for the first interface (e.g. `02:00:00:00:00:01`) |
 | `forwarding` | No | Enable IPv4/IPv6 forwarding inside the namespace (router mode, default `false`) |
 | `cpu` | Host only | CPU limit for all of the host's processes together, in CPUs: `0.5` is half of one CPU, `2` is two (default: unlimited). See [CPU limits](operations.md#cpu-limits) |
 | `switch_type` | Switch only | `LinuxBridge` (default) or `OpenvSwitch` (aliases: `linux_bridge`, `openvswitch`, `ovs`) |
-| `controller` | OVS only | Controller spec for this switch (`none`, `default`, `remote,...` or a target such as `tcp:127.0.0.1:6653`); overrides topology-level `controller` |
+| `controller` | OVS only | [Controller](cli.md#controller-specifications) for this switch, or a target such as `tcp:127.0.0.1:6653`; overrides the topology-level one |
 | `dpid` | OVS only | OpenFlow datapath ID: a number, `0x`-prefixed hex or 16 hex digits. See [Datapath IDs](cli.md#datapath-ids) |
 
-Switch names are also kernel bridge names in the topology and are limited to 15
-characters. Host interface names follow `<node>-eth<port>` and must fit the
-15-character Linux interface limit.
+Interfaces are named `<node>-eth<port>`, counting from 0 on hosts and from 1 on
+switches, in the order of `links`. Linux limits these names to 15 characters, so
+keep node names to 10 or fewer.
 
 ## Link fields
 
@@ -119,19 +125,9 @@ characters. Host interface names follow `<node>-eth<port>` and must fit the
 
 ### Direction semantics
 
-A qdisc on an endpoint shapes traffic leaving that endpoint:
-
-- top-level parameters shape `node_a -> node_b`;
-- `reverse` parameters shape `node_b -> node_a` (fields omitted in `reverse`
-  inherit the top-level value; omit `reverse` entirely for symmetric shaping).
-
-Delay and jitter are one-way values per direction. A symmetric `delay: 5ms`
-link installs 5 ms in each direction and yields roughly 10 ms RTT; a two-link
-path yields roughly 20 ms RTT. See [Shaping & measurement](measurement.md).
-
-Bandwidth uses an HTB root qdisc and leaf class; delay/jitter/loss/corrupt/
-reorder/duplicate/queue limit use a netem leaf under the class. GSO/TSO/GRO
-offloads are disabled on link interfaces.
+Parameters apply in both directions, so `delay: 5ms` adds about 10 ms to the
+round-trip time. Fields in `reverse` replace them from `node_b` to `node_a`. See
+[Link shaping](measurement.md).
 
 ### VLANs and forwarding
 
@@ -144,18 +140,20 @@ offloads are disabled on link interfaces.
 
 - Hosts without `ip` are allocated from `ipbase` in order, skipping addresses
   already assigned.
-- Hosts without `ipv6` are allocated from `ipbase6` when configured.
+- Hosts without `ipv6` are allocated from `ipbase6` when configured, with its
+  prefix length.
+- `ip` and the other addresses go on the host's first interface. Further
+  interfaces, as on a router, have none: add them with `<host> ip addr add` in the
+  shell or `Host::add_address_to_interface` in [Rust](library.md).
 - Duplicate IPv4/IPv6 addresses are rejected at build time.
-- `/31` and `/32` ranges have no reserved network/broadcast addresses; smaller
-  prefixes skip network and broadcast addresses.
+- Allocation skips the network and broadcast addresses, except in `/31` and `/32`
+  ranges.
 - `--prefixlen` / `Topology::with_prefix_len` overrides host prefix lengths.
 - `nat: true` allocates `nat0` from `ipbase`, attaches it to the first switch
   and sets missing host gateways to it.
 
 ## Validation
 
-`nanonet validate file.yaml` reports errors without requiring root or touching
-the kernel. Runtime `Runtime::deploy` also calls `Topology::build` validation.
-Invalid ranges, unknown link parameters, `jitter`/`reorder` without `delay`,
-zero bandwidth/queue limits, duplicate names/IPs and overlong interface names
-produce clear errors instead of partial deployments.
+`nanonet validate topology.yaml` reports errors without root and without changing
+anything. Deploying runs the same checks first, so an invalid topology is never
+partly deployed.

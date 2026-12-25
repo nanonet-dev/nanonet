@@ -1,56 +1,53 @@
 # Getting started
 
-This guide deploys a first topology, explores it through the interactive shell,
-runs built-in templates/tests and explains how to reach a running host from
-another terminal.
+This guide installs nanonet, deploys a small network and explores it from the
+interactive shell.
 
 ## Install
-
-Install the prebuilt CLI without Rust or Cargo:
 
 ```bash
 curl -fsSL https://nanonet.dev/install.sh | sh
 ```
 
-The installer supports Linux release binaries, verifies `SHA256SUMS`, and
-installs to `/usr/local/bin`, asking for your `sudo` password if needed. Without
-`sudo` access it falls back to `~/.local/bin`.
-Override the destination with `NANONET_INSTALL_DIR` or pin a release with
-`NANONET_VERSION=vX.Y.Z`.
+The installer downloads the Linux binary for x86-64 or ARM64, verifies its
+checksum and installs it to `/usr/local/bin`, asking for your `sudo` password if
+needed. Without `sudo` access it uses `~/.local/bin`. Set `NANONET_INSTALL_DIR`
+to choose another directory, or `NANONET_VERSION=vX.Y.Z` to pin a release.
 
-Or install the CLI with Cargo (it installs the `nanonet` binary):
-
-```bash
-cargo install nanonet-cli
-# or from a checkout
-cargo install --path crates/nanonet-cli
-```
-
-Use the Rust library in a project with:
+Or build it with Cargo (Rust 1.95+):
 
 ```bash
-cargo add nanonet
+cargo install nanonet-cli                  # from crates.io
+cargo install --path crates/nanonet-cli    # from a checkout
 ```
 
-Requirements:
+To use nanonet from your own Rust project instead, see the
+[Rust library guide](library.md).
 
-- Linux with network namespaces, veth, Linux bridges, `netem` and `htb`.
-- Rust 1.95+ (edition 2024) when building from source.
-- `CAP_NET_ADMIN` and `CAP_SYS_ADMIN` for deployment, or `--rootless` on
-  kernels with unprivileged user and network namespaces.
-- Optional: `ping` (`iputils-ping`), `iperf` or `iperf3`, Open vSwitch
-  (`ovsdb-server`, `ovs-vswitchd`), `xterm`, `tcpdump`, and `iptables`/`nft`
-  for NAT masquerade.
+### Requirements
 
-`nanonet validate` does not touch the kernel and does not require root.
-`nanonet doctor` checks capabilities, directories, user namespaces and optional
-tools before you deploy. Update the installed binary with
-`sudo nanonet upgrade` or remove it with `sudo nanonet uninstall` (omit `sudo` if
-it is in a directory you own).
+- A Linux kernel with network namespaces, veth, bridges, `netem` and `htb`.
+  Mainstream distributions include them.
+- Root to deploy, or [rootless mode](operations.md#rootless-mode).
+- `ping` for the ping tests. Other tools are only needed for some features:
+
+| Tool | Needed for |
+|---|---|
+| `iperf` or `iperf3` | Throughput tests |
+| `tcpdump` | Packet captures |
+| `xterm` | Terminal windows for hosts |
+| Open vSwitch | `OpenvSwitch` switches, VLANs, controllers and OpenFlow |
+| `iptables` or `nft` | Internet access through `--nat` |
+
+Check your machine with:
+
+```bash
+nanonet doctor
+```
 
 ## Create a topology
 
-Create `topology.yaml`:
+Save this as `topology.yaml`:
 
 ```yaml
 name: my-lab
@@ -83,40 +80,23 @@ links:
     node_b: s1
 ```
 
-This creates:
+This describes two hosts, `h1` and `h2`, connected through the switch `s1`. The
+link between `h1` and `s1` is limited to 10 Mbps and delays packets by 5 ms, give
+or take 1 ms, in each direction. The other link is unrestricted.
 
-- `h1` and `h2` as isolated network namespaces.
-- `s1` as a Linux bridge in the root namespace.
-- Two veth pairs with host interfaces `h1-eth0` / `h2-eth0`.
-- An HTB + netem hierarchy on both endpoints of `h1 <-> s1`: 10 Mbps with 5 ms
-  one-way delay per direction, 1 ms jitter and a 100-packet limit.
-
-See the [YAML reference](yaml-reference.md) for every field and
-[Shaping & measurement](measurement.md) for direction semantics.
-
-## Validate
+Check the file. This needs no root and changes nothing on your machine:
 
 ```bash
 nanonet validate topology.yaml
 ```
 
-Validation parses the YAML, allocates missing addresses and checks interface
-names, link parameters, duplicates and VLAN/forwarding settings without
-changing the kernel.
+The [YAML reference](yaml-reference.md) lists every field.
 
-## Deploy
-
-Deployment needs root:
+## Deploy it
 
 ```bash
 sudo nanonet up topology.yaml
 ```
-
-If `sudo` reports `nanonet: command not found`, for example after
-`cargo install`, use `sudo "$(command -v nanonet)" ...` instead. See
-[Troubleshooting](troubleshooting.md).
-
-You get an interactive shell:
 
 ```text
 *** deployed 2 host(s), 1 bridge(s), 2 link(s)
@@ -124,109 +104,95 @@ You get an interactive shell:
 nanonet>
 ```
 
-To deploy without the shell and tear down immediately:
+If `sudo` cannot find `nanonet`, see
+[Troubleshooting](troubleshooting.md#sudo-nanonet-command-not-found). To deploy
+without root, use `nanonet --rootless up topology.yaml`.
 
-```bash
-sudo nanonet up topology.yaml --no-repl
-```
+## Explore it
 
-To deploy without root inside a user namespace:
-
-```bash
-nanonet --rootless up topology.yaml
-```
-
-Rootless mode re-executes under `unshare -Urmn` and uses per-UID temporary
-directories unless `NANONET_NETNS_DIR` / `NANONET_RUN_DIR` are set. See
-[Operations & packaging](operations.md).
-
-## Use the interactive shell
+Look around and test connectivity:
 
 ```text
-nanonet> nodes
-hosts:    h1 h2
-switches: s1
-
 nanonet> net
-h1         10.10.0.1/24          h1-eth0
-h2         10.10.0.2/24          h2-eth0
+h1         10.10.0.1/24         h1-eth0
+h2         10.10.0.2/24         h2-eth0
 
-nanonet> h1 ping -c 3 10.10.0.2
 nanonet> pingall
-nanonet> pingpair h1 h2
-nanonet> iperf h1 h2 2
+*** Ping: testing all host pairs
+*** Results: 1/1 passed
+```
 
+Start a line with a host name to run a command inside that host. Hosts can reach
+each other by name:
+
+```text
+nanonet> h1 ping -c 3 h2
+nanonet> h1 ip addr
+nanonet> h1 bash              # a shell inside h1; `exit` returns here
+```
+
+The round trip takes about 10 ms: 5 ms in each direction. Change the link while
+the network is running and ping again:
+
+```text
 nanonet> link h1 s1 delay=50ms,loss=1
-nanonet> link h1 s1 delay=5ms,rev_delay=25ms
 nanonet> link h1 s1 down
 nanonet> link h1 s1 up
-nanonet> link h1 s1 clear
+nanonet> link h1 s1 clear     # remove all limits
+```
 
+Run a server in the background and connect to it from the other host:
+
+```text
 nanonet> sendCmd h1 python3 -m http.server 8000
 nanonet> waitListening h1 8000
+nanonet> h2 curl -sI http://h1:8000/
 nanonet> pollOutput h1
-nanonet> wait
-
-nanonet> stats
-nanonet> dumpNodeConnections
-nanonet> h1 ip addr
-nanonet> h1 bash              # shell inside h1; `exit` returns here
-nanonet> ovs-vsctl show
-nanonet> exit
 ```
 
-Leaving the shell tears the topology down and removes namespaces, bridges,
-veths and state files. Host commands are interpreted with `/bin/sh -c` inside
-the host namespace, so pipes, redirection and shell syntax work. There is no
-persistent shell per host, but `h1 bash` opens one in the same terminal; see
-[Open a shell inside a host](cli.md#open-a-shell-inside-a-host). See the
-[CLI & shell reference](cli.md) for all commands.
+`exit` or Ctrl-D leaves the shell and removes everything that was deployed. The
+[shell reference](cli.md#interactive-shell) lists all commands.
 
-## Templates and one-shot tests
+### From another terminal
 
-Built-in templates: `single,n`, `reversed,n`, `linear,k[,n]`, `tree,depth,fanout`
-and `torus,rows,cols`.
+While the lab is running, `exec` runs a command in one of its hosts:
 
 ```bash
-# Templates and automatic tests
-sudo nanonet up --topo single,4 --test pingall
-sudo nanonet up --topo linear,3,2 --ipbase 10.20.0.0/16
+sudo nanonet exec h1 -- ping -c 3 h2
+sudo nanonet exec h1 -- bash
+```
 
-# Deploy, test and tear down automatically
+This does not work for labs started with `--rootless`; see
+[Rootless mode](operations.md#rootless-mode).
+
+## Test without the shell
+
+`--test` deploys, runs one test and tears down. The exit code tells whether it
+passed, so it fits in scripts and CI:
+
+```bash
 sudo nanonet up topology.yaml --test pingall
 sudo nanonet up topology.yaml --test iperf
-sudo nanonet up topology.yaml --no-repl
-
-# Open vSwitch with a remote controller
-sudo nanonet up --topo single,3 --switch ovs \
-  --controller remote,ip=127.0.0.1,port=6653 --test pingall
-
-# IPv6 automatic addressing, sequential MACs and static ARP
-sudo nanonet up topology.yaml \
-  --ipbase6 fd00:1::/64 --mac --arp
-
-# NAT gateway connected to the first switch
-sudo nanonet up --topo single,3 --nat
 ```
 
-All `up` options are listed in the [CLI reference](cli.md).
+## Skip the YAML file
 
-## Query a running host from another terminal
+Templates create common topologies directly:
 
 ```bash
-sudo nanonet exec h1 -- ip addr
-sudo nanonet exec h1 -- ping -c 3 10.10.0.2
+sudo nanonet up --topo single,4                 # 4 hosts on one switch
+sudo nanonet up --topo linear,3,2               # 3 switches in a line, 2 hosts each
+sudo nanonet up --topo tree,2,2 --test pingall
+sudo nanonet up --topo single,3 --nat           # with Internet access
 ```
 
-`exec` enters the namespace with `setns` directly (it does not invoke
-`ip netns exec`). It resolves hosts deployed with custom `NANONET_NETNS_DIR`
-directories from state files.
+See [Templates](cli.md#templates) for all of them and [`nanonet up`](cli.md#nanonet-up)
+for more options.
 
 ## Next steps
 
-- Run scripted experiments and assertions with `nanonet run`:
-  [Experiments & scenarios](experiments.md) and
-  [`examples/scenario.yaml`](../examples/scenario.yaml).
-- Automate labs over HTTP: [HTTP daemon API](daemon.md).
-- Build topologies in Rust: [Rust library guide](library.md).
-- Measure and validate shaping: [Shaping & measurement](measurement.md).
+- [Experiments](experiments.md): change the network on a schedule and check the
+  results.
+- [Rust library](library.md): do all of this from code.
+- [HTTP daemon](daemon.md): control labs from other programs.
+- [`examples/`](../examples): ready-to-run topologies and Rust programs.

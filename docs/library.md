@@ -1,7 +1,13 @@
 # Rust library guide
 
-The `nanonet` crate (from `crates/nanonet-core`) lets you define topologies and
-control deployments from Rust code. Add it with `cargo add nanonet`.
+The `nanonet` crate defines and controls topologies from Rust code:
+
+```bash
+cargo add nanonet
+```
+
+Full API documentation is on [docs.rs](https://docs.rs/nanonet), and complete
+programs are in [`examples/rust/`](../examples/rust).
 
 ## Full example
 
@@ -18,8 +24,8 @@ fn main() -> nanonet::Result<()> {
         .with_ipbase("10.10.0.0/16")
         .with_mac_policy(MacPolicy::Sequential)
         .with_static_arp(true)
-        .add_host("h1", "10.10.0.1/24", 24)
-        .add_host("h2", "10.10.0.2/24", 24)
+        .add_host("h1", "10.10.0.1", 24)
+        .add_host("h2", "10.10.0.2", 24)
         .add_switch("s1", SwitchType::LinuxBridge)
         .connect_with_params(
             "h1",
@@ -77,20 +83,30 @@ fn main() -> nanonet::Result<()> {
 }
 ```
 
-Run with root (or inside `unshare -Urmn`). More examples live in
-[`examples/rust/`](../examples/rust).
+Run it as root, or without root as shown in the
+[examples](../examples/rust/README.md#run). The second half needs Open vSwitch.
 
 ## Topology builder
 
-`Topology` accumulates builder errors and returns them from `build()`, which is
-idempotent.
+`Topology` collects errors, such as a duplicate name, and returns them all from
+`build()`.
+
+The `with_*`, `add_*` and `connect*` methods can be chained. The `set_*` and
+`override_*` methods change an existing topology instead. The `set_*` ones return
+`false` if the node or link does not exist:
+
+```rust,ignore
+let mut topology = Topology::new().add_host("r1", "10.0.0.1", 24);
+assert!(topology.set_host_forwarding("r1", true));
+```
 
 - Addressing/flags: `.with_name()`, `.with_ipbase()`, `.with_ipbase6()`,
   `.with_prefix_len()`, `.with_mac_policy()`, `.with_static_arp()`,
   `.with_controller()`, `.with_nat()`.
 - Nodes: `.add_host()`, `.add_host_auto()`, `.add_switch()`,
   `.set_host_gateway()`, `.set_host_mac()`, `.set_host_ipv6()`,
-  `.set_host_forwarding()`, `.set_host_cpu()`, `.set_link_vlan()`.
+  `.set_host_forwarding()`, `.set_host_cpu()`, `.set_switch_dpid()`,
+  `.set_switch_controller()`, `.set_link_vlan()`.
 - Links: `.connect()`, `.connect_with_params()`, `.connect_directional()`,
   `.override_switch_type()`, `.override_link_params()`.
 - Templates: `.from_template("linear,3,2", SwitchType::LinuxBridge)` or
@@ -100,7 +116,9 @@ idempotent.
 ## Runtime
 
 `Runtime::deploy(topology)` requires root/`CAP_NET_ADMIN` + `CAP_SYS_ADMIN` and
-implements RAII teardown through `Drop`; `teardown()` is idempotent.
+tears everything down when dropped, or earlier with `.teardown()`. Destructors do
+not run if the process is killed, also by Ctrl-C unless you handle it; use
+`nanonet clean` to remove what is left.
 
 - Inspect: `.topology()`, `.hosts()`, `.bridges()`, `.controllers()`, `.links()`,
   `.host()`, `.switch()`, `.nat_gateway()`.
@@ -124,8 +142,10 @@ parameters, and `Topology::connect_directional` builds asymmetric links.
 - Identity/configuration: `.name()`, `.namespace()`, `.interfaces()`, `.ip()`,
   `.ipv6()`, `.gateway()`, `.mac()`, `.configured_mac()`, `.forwarding()`.
 - Commands: `.run_shell()`, `.spawn_shell()`, `.spawn_shell_to_file()`,
-  `.output_shell()`, `.spawn_program()`, `.run_program()`, `.wait_listening()`.
-- Networking: `.ping()`, `.ping_stats()`, `.add_neighbour()`,
+  `.output_shell()`, `.spawn_program()`, `.spawn_background_program()`,
+  `.run_program()`, `.wait_listening()`.
+- Networking: `.ping()`, `.ping_stats()` (an unreachable target is 100% loss; an
+  error means that `ping` could not run), `.add_neighbour()`,
   `.add_neighbour_with()`, `.add_address_to_interface()`.
 - Counters: `.interface_counters(iface)` reads `/proc/net/dev` inside the
   namespace.
@@ -158,7 +178,7 @@ OpenFlow flows on OVS switches, and `.ofctl(command, args)` prepares any other
 - `nanonet::runtime::state` exposes state listing, cleanup, save/remove, process
   liveness and start-time validation for crash recovery.
 
-## Shaping semantics
+## Link parameters
 
 `LinkParams` fields map to native qdiscs:
 
@@ -166,6 +186,6 @@ OpenFlow flows on OVS switches, and `.ofctl(command, args)` prepares any other
 - `delay`, `jitter`, `loss`, `corrupt`, `reorder`, `duplicate`,
   `max_queue_size` — netem leaf.
 - Delay/jitter are one-way per direction; symmetric `delay: 5ms` gives about
-  10 ms RTT per link. See [Shaping & measurement](measurement.md).
+  10 ms RTT per link. See [Link shaping](measurement.md).
 
 Use `LinkParams::default()` to clear shaping.

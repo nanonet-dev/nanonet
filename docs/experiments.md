@@ -1,12 +1,37 @@
-# Experiment scenarios and artifacts
+# Experiments
 
 `nanonet run` deploys a YAML topology, runs an optional timed scenario,
 evaluates assertions, writes optional artifacts and tears the lab down.
 
 ```bash
-nanonet run examples/topology.yaml \
+sudo nanonet run examples/topology.yaml \
   --scenario examples/scenario.yaml \
   --artifacts /tmp/nanonet-run
+```
+
+It prints `PASS` or `FAIL` for each check and exits non-zero if any fails, so it
+can run in CI. The example scenario captures packets and needs `tcpdump`.
+
+A small scenario that slows a link down and checks the result:
+
+```yaml
+name: slow-link
+duration: 1s
+steps:
+  - at: 500ms
+    action: link_params
+    a: h1
+    b: s1
+    params: delay=20ms
+checks:
+  - type: latency_max_ms
+    source: h1
+    target: h2
+    max: 60
+  - type: loss_max_percent
+    source: h1
+    target: h2
+    max: 0
 ```
 
 ## Scenario format
@@ -17,7 +42,7 @@ Top-level fields:
 |---|---|---|
 | `name` | No | Scenario name |
 | `duration` | No | Total run time; defaults to the last step timestamp |
-| `steps` | No | Timed topology mutations |
+| `steps` | No | Changes to make, in time order |
 | `checks` | No | Assertions evaluated after the last step (or duration) |
 
 Step fields:
@@ -37,14 +62,14 @@ Check types:
 
 | `type` | Fields | Pass condition |
 |---|---|---|
-| `ping` | `source`, `target`, optional `timeout` | One ICMP echo succeeds |
-| `latency_max_ms` | `source`, `target`, `max`, optional `samples` | Zero loss and average RTT <= `max` |
-| `loss_max_percent` | `source`, `target`, `max`, optional `samples` | Measured loss <= `max` |
-| `throughput_min_mbps` | `source`, `target`, `min`, optional `seconds` | iperf throughput >= `min` |
+| `ping` | `source`, `target`, optional `timeout` in seconds (default 2) | One ping succeeds |
+| `latency_max_ms` | `source`, `target`, `max`, optional `samples` (default 4) | No ping is lost and the average RTT <= `max` |
+| `loss_max_percent` | `source`, `target`, `max`, optional `samples` (default 4) | Measured loss <= `max`. An unreachable target counts as 100% |
+| `throughput_min_mbps` | `source`, `target`, `min`, optional `seconds` (default 2) | iperf TCP throughput >= `min` |
 
-Steps are applied at their timestamps while the scenario runner waits. Capture
-processes started by `capture` are killed at the end of the run. Checks run in
-order and a failing check makes `nanonet run` exit non-zero.
+Captures stop before the checks run, so they do not include the checks' traffic. An
+`exec` command runs in the foreground: later steps wait until it finishes. Checks
+run one after another.
 
 Unknown fields, and step fields that the action does not use, are errors.
 
@@ -73,19 +98,19 @@ steps:
 See [`openflow_scenario.yaml`](../examples/openflow_scenario.yaml) for a
 complete example.
 
-`nanonet run` is non-interactive; use `nanonet up` when you want the
-interactive shell. Inside the shell, `scenario <file>`, `stats`, `metadata`
-and `artifacts <dir>` expose the same features.
+To develop a scenario, deploy with `nanonet up` and run `scenario <file>` in the
+shell. `stats`, `metadata` and `artifacts <dir>` are available there too.
 
 ## Artifact directory
 
 `--artifacts <dir>` (or `Runtime::collect_artifacts`) writes:
 
-- `metadata.json`: nanonet version, kernel release, timestamp, PID, topology
-  name, deterministic topology hash and topology counts;
+- `metadata.json`: nanonet version, kernel release, timestamp, PID, and the
+  topology's name, size and hash. The hash currently differs between runs of the
+  same topology, so do not use it to compare them;
 - `topology.json`: normalized host, switch and link description;
 - `stats.json`: per-link-endpoint rx/tx byte, packet, error and drop counters;
 - `links.txt`: deployed link endpoints and per-direction shaping parameters;
 - `hosts/<name>-net.txt`: `ip addr`, `ip route`, `ip neigh` and `ip -s link`
-  captured inside each host namespace;
-- `scenario.json` (from `nanonet run`): check results.
+  from each host (needs the `ip` command);
+- `scenario.json` (only from `nanonet run --scenario`): check results.

@@ -1,20 +1,24 @@
-# Shaping semantics and measurement
+# Link shaping
 
-## Direction model
+## Direction
 
-Every link is a veth pair. A traffic-control qdisc on an interface shapes
-traffic **leaving** that interface:
+Each link has two directions, shaped separately. For a link between `node_a` and
+`node_b`:
 
-- parameters on the `node_a` endpoint shape `node_a -> node_b`;
-- parameters on the `node_b` endpoint shape `node_b -> node_a`.
+- the link's parameters apply to traffic from `node_a` to `node_b`;
+- `reverse` parameters apply from `node_b` to `node_a`. Anything not set there is
+  the same in both directions.
 
-`delay` and `jitter` are therefore one-way values per direction. A symmetric
-link configured with `delay: 5ms` installs a 5 ms delay in each direction and
-produces roughly 10 ms round-trip time for a single link. A path through two
-such links produces roughly 20 ms round-trip time.
+`delay` and `jitter` are therefore one-way. A link with `delay: 5ms` adds about
+10 ms to the round-trip time, and a path over two such links about 20 ms.
 
-Use the `reverse` map in YAML (or `rev_*` keys in a REPL `link` command) to
-shape the two directions independently:
+To make the directions differ:
+
+| Where | How |
+|---|---|
+| YAML | A `reverse` map on the link |
+| Shell, `--link`, scenarios and daemon | `rev_*` keys |
+| Rust | `Topology::connect_directional`, `Runtime::set_link_params_directional` |
 
 ```yaml
 links:
@@ -27,36 +31,36 @@ links:
       delay: 25ms
 ```
 
-In the interactive shell:
+The same link, changed from the shell:
 
 ```text
-nanonet> link h1 s1 bw=10,delay=5ms,loss=1,rev_bw=2,rev_delay=25ms
+nanonet> link h1 s1 bw=10,delay=5ms,rev_bw=2,rev_delay=25ms
 ```
 
-In the Rust API use `Topology::connect_directional`,
-`Runtime::set_link_params_directional`, or the `reverse_params` field on
-`LinkConfig`.
+Changing a link replaces all its parameters; those you leave out are removed.
 
-## Accuracy tests
+## How it is applied
 
-The ignored root integration tests in `crates/nanonet-core/tests/runtime.rs`
-measure deployed topologies instead of only checking parser output:
+A link is a veth pair, and a queueing discipline (qdisc) on each end shapes the
+traffic leaving it. Bandwidth uses HTB; delay, jitter, loss, corruption,
+reordering, duplication and the queue limit use netem. nanonet turns off
+segmentation offloads (GSO, TSO and GRO) on these interfaces, so that limits apply
+to real packets instead of large merged ones. See
+[Traffic control encoding](architecture.md#traffic-control-encoding) for details.
 
-```bash
-unshare -Urmn cargo test -p nanonet --test runtime -- --ignored --test-threads=1
-```
+## Accuracy
 
-The suite includes:
+Expect up to a few milliseconds of noise in delays, and more on busy or virtual
+machines. Leave a margin in checks: for a 20 Mbps link, test for at least 15 Mbps
+rather than exactly 20.
 
-- `symmetric_delay_is_one_way_per_direction`: verifies a 15 ms symmetric delay
-  yields roughly 30 ms RTT;
-- `asymmetric_delay_sums_both_directions`: verifies 5 ms / 35 ms directional
-  delays yield roughly 40 ms RTT;
-- `bandwidth_shaping_is_within_tolerance`: verifies an iperf flow on a 20 Mbps
-  HTB link stays within a tolerance band;
-- `bandwidth_and_delay_shaping_compose`: verifies an HTB class with a netem
-  leaf applies both rate and latency.
+Everything shares your machine's CPUs. When they are saturated, results reflect
+the machine and not the emulated network. [CPU limits](operations.md#cpu-limits)
+keep one host from starving the others.
 
-For small delay values, expect scheduling and loopback noise of a few
-milliseconds. For bandwidth tests, keep tolerances loose enough for CPU load
-and virtualized environments.
+The [runtime tests](development.md#test-commands) deploy real topologies and check:
+
+- the round-trip time of a link with 15 ms each way, and of one with 5 ms and
+  35 ms;
+- iperf throughput on a 20 Mbps link;
+- bandwidth and delay combined on one link.
