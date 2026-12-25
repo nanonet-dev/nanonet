@@ -2,6 +2,7 @@
 members = [
     "crates/nanonet-core",
     "crates/nanonet-cli",
+    "examples/rust",
 ]
 resolver = "2"
 

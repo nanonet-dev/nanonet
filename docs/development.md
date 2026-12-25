@@ -16,6 +16,7 @@ nanonet/
 │   └── nanonet-cli/             # CLI published as `nanonet-cli`, binary `nanonet`
 ├── docs/                        # Guides and reference documentation
 ├── examples/                    # YAML topology and scenario examples
+│   └── rust/                    # Programs that use the Rust library (not published)
 ├── packaging/                   # systemd service unit
 ├── schema/                      # JSON Schema for topology files
 ├── Dockerfile

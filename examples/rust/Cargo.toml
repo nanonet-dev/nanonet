@@ -1,0 +1,32 @@
+[package]
+name = "nanonet-examples"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Runnable examples of the nanonet Rust library"
+license = "MIT"
+publish = false
+
+# Not part of nanonet releases, so `cargo release` must not bump it.
+[package.metadata.release]
+release = false
+
+# In your own project, use `cargo add nanonet` instead.
+[dependencies]
+nanonet.workspace = true
+
+[[bin]]
+name = "quickstart"
+path = "quickstart.rs"
+
+[[bin]]
+name = "link_conditions"
+path = "link_conditions.rs"
+
+[[bin]]
+name = "router"
+path = "router.rs"
+
+[[bin]]
+name = "http_server"
+path = "http_server.rs"

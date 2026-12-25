@@ -340,6 +340,9 @@ impl Host {
     }
 
     /// Run `count` ICMP echo requests and parse loss and RTT statistics.
+    ///
+    /// If this host has no route to `target`, for example because its link is
+    /// down, all `count` requests are reported as lost.
     pub fn ping_stats(&self, target: IpAddr, count: u32, timeout_secs: u32) -> Result<PingStats> {
         let interval = if count > 1 {
             format!(" -i {:.3}", (timeout_secs.max(1) as f64) / (count as f64))
@@ -347,20 +350,23 @@ impl Host {
             String::new()
         };
         let command = match target {
-            IpAddr::V4(_) => format!("ping -c {count} -W {timeout_secs}{interval} {target}"),
-            IpAddr::V6(_) => format!("ping -6 -c {count} -W {timeout_secs}{interval} {target}"),
+            IpAddr::V4(_) => {
+                format!("LC_ALL=C ping -c {count} -W {timeout_secs}{interval} {target}")
+            }
+            IpAddr::V6(_) => {
+                format!("LC_ALL=C ping -6 -c {count} -W {timeout_secs}{interval} {target}")
+            }
         };
         let output = self.output_shell(&command)?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let text = format!("{stdout}\n{stderr}");
-        let stats = parse_ping_stats(&text, count);
-        if stats.sent == 0 && !output.status.success() {
-            return Err(Error::Command(format!(
-                "ping failed before sending packets: {text}"
-            )));
-        }
-        Ok(stats)
+        parse_ping_stats(&text, count).ok_or_else(|| {
+            Error::Command(format!(
+                "ping failed before sending packets: {}",
+                text.trim()
+            ))
+        })
     }
 
     /// Read interface counters from `/proc/net/dev` inside this host's
@@ -421,9 +427,11 @@ pub(crate) fn parse_proc_net_dev(text: &str, iface: &str) -> Result<InterfaceCou
     )))
 }
 
-fn parse_ping_stats(text: &str, default_count: u32) -> PingStats {
+/// Parse the output of a ping of `count` requests. Returns `None` if ping
+/// failed for a reason that says nothing about the network.
+fn parse_ping_stats(text: &str, count: u32) -> Option<PingStats> {
     let mut stats = PingStats {
-        sent: default_count,
+        sent: count,
         ..PingStats::default()
     };
     let mut parsed_summary = false;
@@ -474,14 +482,22 @@ fn parse_ping_stats(text: &str, default_count: u32) -> PingStats {
             }
         }
     }
-    if parsed_summary && stats.loss_percent == 0.0 && stats.received < stats.sent {
+    if !parsed_summary {
+        // Without a route, ping exits before sending and prints no summary.
+        let lowercase = text.to_ascii_lowercase();
+        if !lowercase.contains("network is unreachable") && !lowercase.contains("no route to host")
+        {
+            return None;
+        }
+        stats.loss_percent = 100.0;
+    } else if stats.loss_percent == 0.0 && stats.received < stats.sent {
         stats.loss_percent = if stats.sent == 0 {
             100.0
         } else {
             100.0 * f64::from(stats.sent - stats.received) / f64::from(stats.sent)
         };
     }
-    stats
+    Some(stats)
 }
 
 #[cfg(test)]
@@ -492,7 +508,7 @@ mod tests {
     fn parses_iputils_ping_summary() {
         let text = "3 packets transmitted, 2 received, 33.3333% packet loss, time 2003ms\n\
                     rtt min/avg/max/mdev = 10.123/12.456/14.789/1.111 ms";
-        let stats = parse_ping_stats(text, 3);
+        let stats = parse_ping_stats(text, 3).unwrap();
         assert_eq!(stats.sent, 3);
         assert_eq!(stats.received, 2);
         assert!((stats.loss_percent - 33.3333).abs() < 0.01);
@@ -504,9 +520,22 @@ mod tests {
     fn parses_busybox_ping_summary() {
         let text = "2 packets transmitted, 2 packets received, 0% packet loss\n\
                     round-trip min/avg/max = 1.0/1.5/2.0 ms";
-        let stats = parse_ping_stats(text, 2);
+        let stats = parse_ping_stats(text, 2).unwrap();
         assert!(stats.success());
         assert_eq!(stats.loss_percent, 0.0);
         assert_eq!(stats.rtt_avg_ms, Some(1.5));
+    }
+
+    #[test]
+    fn ping_without_a_route_is_total_loss() {
+        let stats = parse_ping_stats("ping: connect: Network is unreachable", 4).unwrap();
+        assert_eq!((stats.sent, stats.received), (4, 0));
+        assert_eq!(stats.loss_percent, 100.0);
+        assert!(!stats.success());
+    }
+
+    #[test]
+    fn ping_that_cannot_run_is_not_reported_as_loss() {
+        assert!(parse_ping_stats("/bin/sh: 1: ping: not found", 4).is_none());
     }
 }

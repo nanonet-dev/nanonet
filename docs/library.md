@@ -78,7 +78,7 @@ fn main() -> nanonet::Result<()> {
 ```
 
 Run with root (or inside `unshare -Urmn`). More examples live in
-[`crates/nanonet-core/examples/`](../crates/nanonet-core/examples/).
+[`examples/rust/`](../examples/rust).
 
 ## Topology builder
 

@@ -115,7 +115,8 @@ use `nanonet --rootless up topology.yaml` instead. If `sudo` cannot find
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |
 
 Full index: [docs/index.md](docs/index.md). Ready-to-run topologies and
-scenarios are in [`examples/`](examples).
+scenarios are in [`examples/`](examples), and Rust programs in
+[`examples/rust/`](examples/rust).
 
 ## Contact
 

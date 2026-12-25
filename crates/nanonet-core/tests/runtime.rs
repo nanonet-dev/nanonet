@@ -493,3 +493,20 @@ fn link_shaping_can_be_cleared() {
     drop(runtime);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+#[ignore]
+fn ping_stats_reports_total_loss_when_link_is_down() {
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let runtime = Runtime::deploy(small_topology("ping-link-down")).unwrap();
+    runtime.set_link_state("t1h1", "t1s1", false).unwrap();
+    let stats = runtime.ping_stats("t1h1", "t1h2", 2, 1).unwrap();
+    assert_eq!(stats.received, 0);
+    assert_eq!(stats.loss_percent, 100.0);
+    drop(runtime);
+    let _ = fs::remove_dir_all(root);
+}
