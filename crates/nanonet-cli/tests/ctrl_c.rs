@@ -126,7 +126,7 @@ fn ctrl_c_stops_the_command_but_not_the_shell() {
         .arg("-Urmn")
         .arg(env!("CARGO_BIN_EXE_nanonet"))
         .arg("up")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topology.yaml"))
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topologies/basic.yaml"))
         .env("NANONET_NETNS_DIR", dir.join("netns"))
         .env("NANONET_RUN_DIR", dir.join("run"))
         .env("HOME", &dir)

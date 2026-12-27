@@ -15,7 +15,9 @@ nanonet/
 │   │                            # controllers, tc/netem/HTB, NAT, state, exec, lab scope
 │   └── nanonet-cli/             # CLI published as `nanonet-cli`, binary `nanonet`
 ├── docs/                        # Documentation; README.md is the index
-├── examples/                    # YAML topology and scenario examples
+├── examples/                    # Ready-to-run examples
+│   ├── topologies/              # YAML topologies
+│   ├── scenarios/               # YAML scenarios, run against a topology
 │   └── rust/                    # Programs that use the Rust library (not published)
 ├── packaging/                   # systemd service unit
 ├── schema/                      # JSON Schema for topology files
@@ -40,7 +42,7 @@ mkdir -p /tmp/nanonet/netns /tmp/nanonet/run
 unshare -Urmn env \
   NANONET_NETNS_DIR=/tmp/nanonet/netns \
   NANONET_RUN_DIR=/tmp/nanonet/run \
-  target/debug/nanonet up examples/topology.yaml --test pingall
+  target/debug/nanonet up examples/topologies/basic.yaml --test pingall
 ```
 
 The workspace tests include CLI smoke tests that deploy inside user namespaces

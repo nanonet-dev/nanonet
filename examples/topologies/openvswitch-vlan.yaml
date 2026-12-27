@@ -1,8 +1,8 @@
-# Router with forwarding enabled plus an OVS switch using VLAN tag/trunks.
-#   sudo nanonet up examples/router_ovs_vlan.yaml --no-repl
+# VLAN access and trunk ports on Open vSwitch, plus a host with forwarding enabled.
+#   sudo nanonet up examples/topologies/openvswitch-vlan.yaml --no-repl
 # Requires Open vSwitch (ovsdb-server and ovs-vswitchd).
 
-name: router-ovs-vlan
+name: openvswitch-vlan
 ipbase: 10.20.0.0/24
 
 nodes:

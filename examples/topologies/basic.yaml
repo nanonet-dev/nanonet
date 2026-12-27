@@ -1,9 +1,9 @@
-# sudo nanonet up examples/topology.yaml --test pingall
+# sudo nanonet up examples/topologies/basic.yaml --test pingall
 #
 # Hosts are network namespaces, switches are Linux bridges and links are veth
 # pairs. Link parameters are applied natively with tc/netem.
 
-name: example
+name: basic
 ipbase: 10.0.0.0/8
 
 nodes:
@@ -28,7 +28,7 @@ nodes:
     switch_type: LinuxBridge
 
   # Open vSwitch switches are supported via native OVSDB; see
-  # examples/openvswitch.yaml for a complete example.
+  # examples/topologies/openvswitch.yaml for a complete example.
 
 links:
   - node_a: h1

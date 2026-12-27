@@ -4,8 +4,8 @@
 evaluates assertions, writes optional artifacts and tears the lab down.
 
 ```bash
-sudo nanonet run examples/topology.yaml \
-  --scenario examples/scenario.yaml \
+sudo nanonet run examples/topologies/basic.yaml \
+  --scenario examples/scenarios/link-impairment.yaml \
   --artifacts /tmp/nanonet-run
 ```
 
@@ -95,7 +95,7 @@ steps:
 - Checks start right after the last step. OVS can take a moment to apply flow
   changes to recent traffic, so set `duration` a little later than the last step.
 
-See [`openflow_scenario.yaml`](../examples/openflow_scenario.yaml) for a
+See [`openflow.yaml`](../examples/scenarios/openflow.yaml) for a
 complete example.
 
 To develop a scenario, deploy with `nanonet up` and run `scenario <file>` in the

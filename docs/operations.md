@@ -11,8 +11,8 @@ with or without `sudo`, because the results differ.
 `--rootless` deploys without root:
 
 ```bash
-nanonet --rootless up examples/topology.yaml
-nanonet --rootless run examples/topology.yaml --scenario examples/scenario.yaml
+nanonet --rootless up examples/topologies/basic.yaml
+nanonet --rootless run examples/topologies/basic.yaml --scenario examples/scenarios/link-impairment.yaml
 ```
 
 nanonet restarts itself in a new user namespace with `unshare -Urmn` and keeps its
@@ -74,7 +74,7 @@ with `ping`, `iperf3` and `tcpdump` installed:
 ```bash
 docker build -t nanonet .
 docker run --rm --privileged -v "$PWD/examples:/examples" nanonet \
-  up /examples/topology.yaml --test pingall
+  up /examples/topologies/basic.yaml --test pingall
 ```
 
 `--privileged` (or equivalent capabilities and a writable `/run`) is required

@@ -1,5 +1,5 @@
 # Program an Open vSwitch switch with OpenFlow flows during an experiment:
-#   sudo nanonet run examples/openvswitch.yaml --scenario examples/openflow_scenario.yaml
+#   sudo nanonet run examples/topologies/openvswitch.yaml --scenario examples/scenarios/openflow.yaml
 # Requires Open vSwitch, including the ovs-ofctl tool.
 #
 # Port numbers follow the interface names: s1-eth1 (h1) is 1, s1-eth2 (h2) is 2.

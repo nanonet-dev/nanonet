@@ -1,5 +1,5 @@
 # Run with:
-#   nanonet run examples/topology.yaml --scenario examples/scenario.yaml \
+#   nanonet run examples/topologies/basic.yaml --scenario examples/scenarios/link-impairment.yaml \
 #     --artifacts /tmp/nanonet-run
 #
 # Timed topology mutations plus assertions evaluated after the final step.

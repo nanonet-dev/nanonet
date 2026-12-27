@@ -8,7 +8,7 @@ fn bin() -> &'static str {
 }
 
 fn example_topology() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topology.yaml")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topologies/basic.yaml")
 }
 
 /// Skip a test whose requirements are missing, or fail it if
@@ -58,7 +58,7 @@ fn validate_works_without_root_or_kernel_changes() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("topology 'example'"), "{stdout}");
+    assert!(stdout.contains("topology 'basic'"), "{stdout}");
     assert!(stdout.contains("topology is valid"), "{stdout}");
 }
 
@@ -322,9 +322,9 @@ export NANONET_NETNS_DIR="{netns}" NANONET_RUN_DIR="{run}" NANONET_OVS_DB_SOCK="
 # Static ARP keeps retries left over from the first ping out of the test. OVS may
 # apply new flows to recent traffic with a short delay, so the second one retries.
 "{bin}" up --topo single,2 --switch ovs --arp <"{flows}" 2>&1 | sed 's/^/flows: /'
-"{bin}" run "{examples}/openvswitch.yaml" --scenario "{examples}/openflow_scenario.yaml" | sed 's/^/example: /'
+"{bin}" run "{examples}/topologies/openvswitch.yaml" --scenario "{examples}/scenarios/openflow.yaml" | sed 's/^/example: /'
 for name in blocked bad-flow bad-switch; do
-  if "{bin}" run "{examples}/openvswitch.yaml" --scenario "{dir}/$name.yaml" >"{dir}/$name.log" 2>&1; then exit 1; fi
+  if "{bin}" run "{examples}/topologies/openvswitch.yaml" --scenario "{dir}/$name.yaml" >"{dir}/$name.log" 2>&1; then exit 1; fi
   sed "s/^/$name: /" "{dir}/$name.log"
 done
 # Ports added while vswitchd is stalled must still get their own numbers.

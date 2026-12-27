@@ -1,8 +1,8 @@
 # Deploy an Open vSwitch topology using native OVSDB (no ovs-vsctl):
-#   sudo nanonet up examples/openvswitch.yaml --controller remote,ip=127.0.0.1,port=6653 --test pingall
+#   sudo nanonet up examples/topologies/openvswitch.yaml --controller remote,ip=127.0.0.1,port=6653 --test pingall
 # Requires a running ovsdb-server/ovs-vswitchd and root privileges.
 
-name: ovs-example
+name: openvswitch
 ipbase: 10.60.0.0/24
 
 nodes:

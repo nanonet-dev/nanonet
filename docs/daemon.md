@@ -75,13 +75,13 @@ commands and service files need `--token-file`.
 sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
   -X POST http://localhost/labs \
   -H 'Content-Type: application/yaml' \
-  --data-binary @examples/topology.yaml
+  --data-binary @examples/topologies/basic.yaml
 ```
 
 Response (`201 Created`):
 
 ```json
-{"id":"example","hosts":3,"switches":2,"links":4,"topology_hash":"..."}
+{"id":"basic","hosts":3,"switches":2,"links":4,"topology_hash":"..."}
 ```
 
 The lab ID is the topology name. To choose another, for example to deploy the same
@@ -91,7 +91,7 @@ file twice, send an `X-Lab-Id` header. An ID already in use returns `409`.
 
 ```bash
 sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
-  -X POST http://localhost/labs/example/exec \
+  -X POST http://localhost/labs/basic/exec \
   -H 'Content-Type: application/json' \
   -d '{"host":"h1","command":"ping -c 1 10.0.0.2"}'
 ```
@@ -106,7 +106,7 @@ A command that fails still returns `200`; check `success` or `code`.
 
 ```bash
 sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
-  -X POST http://localhost/labs/example/links \
+  -X POST http://localhost/labs/basic/links \
   -H 'Content-Type: application/json' \
   -d '{"a":"h1","b":"s1","params":"delay=20ms,rev_delay=5ms,loss=1"}'
 ```
@@ -119,9 +119,9 @@ instead.
 
 ```bash
 sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
-  -X POST http://localhost/labs/example/scenario \
+  -X POST http://localhost/labs/basic/scenario \
   -H 'Content-Type: application/yaml' \
-  --data-binary @examples/scenario.yaml
+  --data-binary @examples/scenarios/link-impairment.yaml
 ```
 
 ```json
@@ -134,7 +134,7 @@ See [Experiments](experiments.md) for the format. Failed checks also return `200
 
 ```bash
 sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
-  -X POST http://localhost/labs/example/artifacts \
+  -X POST http://localhost/labs/basic/artifacts \
   -H 'Content-Type: application/json' \
   -d '{"dir":"/tmp/nanonet-artifacts"}'
 ```
@@ -145,7 +145,7 @@ The directory is created on the machine running the daemon.
 
 ```bash
 sudo curl -sS --unix-socket /run/nanonet/nanonet.sock \
-  -X DELETE http://localhost/labs/example
+  -X DELETE http://localhost/labs/basic
 ```
 
 ## Run as a service

@@ -24,8 +24,8 @@
   <line class="line" x1="1" y1="38" x2="999" y2="38"/>
 
   <g class="mono" xml:space="preserve">
-    <text x="32" y="68"><tspan class="prompt">$</tspan><tspan class="text"> nanonet validate examples/topology.yaml</tspan></text>
-    <text class="text" x="32" y="92">*** topology 'example': 3 host(s), 2 switch(es), 4 link(s)</text>
+    <text x="32" y="68"><tspan class="prompt">$</tspan><tspan class="text"> nanonet validate examples/topologies/basic.yaml</tspan></text>
+    <text class="text" x="32" y="92">*** topology 'basic': 3 host(s), 2 switch(es), 4 link(s)</text>
     <text class="dim" x="32" y="114">    host   h1 10.0.0.1/24</text>
     <text class="dim" x="32" y="136">    host   h2 10.0.0.2/24</text>
     <text class="dim" x="32" y="158">    host   h3 10.0.0.3/24</text>
@@ -37,8 +37,8 @@
     <text class="dim" x="32" y="290">    link   s1 &lt;-&gt; s2</text>
     <text class="ok" x="32" y="316">*** topology is valid</text>
 
-    <text x="32" y="354"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up examples/topology.yaml</tspan></text>
-    <text class="text" x="32" y="378">*** topology 'example': 3 host(s), 2 switch(es), 4 link(s)</text>
+    <text x="32" y="354"><tspan class="prompt">$</tspan><tspan class="text"> sudo nanonet up examples/topologies/basic.yaml</tspan></text>
+    <text class="text" x="32" y="378">*** topology 'basic': 3 host(s), 2 switch(es), 4 link(s)</text>
     <text class="dim" x="32" y="400">    host   h1 10.0.0.1/24</text>
     <text class="dim" x="32" y="422">    host   h2 10.0.0.2/24</text>
     <text class="dim" x="32" y="444">    host   h3 10.0.0.3/24</text>
