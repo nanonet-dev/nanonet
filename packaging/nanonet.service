@@ -6,9 +6,8 @@ After=network.target
 Type=simple
 ExecStart=/usr/local/bin/nanonet serve
 Restart=on-failure
-# The daemon creates network namespaces, veth pairs, bridges and qdiscs.
-AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN
+# Runs as root without a CapabilityBoundingSet: commands in hosts inherit it, and
+# they need more than the daemon does, such as CAP_NET_RAW for ping and tcpdump.
 
 [Install]
 WantedBy=multi-user.target

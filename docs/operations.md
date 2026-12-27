@@ -96,6 +96,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now nanonet
 ```
 
+Up to 0.1.6, the unit limited capabilities in a way that broke `ping` and other tools
+inside hosts. If you installed it from one of those versions, install it again and run
+`sudo systemctl daemon-reload` and `sudo systemctl restart nanonet`.
+
 ## CI pipelines
 
 `nanonet run` and `nanonet up --test` exit non-zero on failure, so they work as test

@@ -679,6 +679,20 @@ fn http(
     response
 }
 
+/// Commands in hosts inherit the daemon's limits, and `ping` needs
+/// `CAP_NET_RAW`, servers on low ports `CAP_NET_BIND_SERVICE`, and so on.
+#[test]
+fn systemd_unit_does_not_limit_capabilities_of_host_commands() {
+    let unit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/nanonet.service");
+    let unit = fs::read_to_string(unit).unwrap();
+    assert!(
+        !unit
+            .lines()
+            .any(|line| line.starts_with("CapabilityBoundingSet=")),
+        "{unit}"
+    );
+}
+
 #[test]
 fn daemon_uses_a_private_unix_socket_by_default() {
     use std::os::unix::fs::PermissionsExt;
