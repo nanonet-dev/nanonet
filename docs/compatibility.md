@@ -1,107 +1,75 @@
 # Compatibility
 
-What nanonet supports, for readers who know Mininet or want to check for a feature.
-The [limitations](#limitations) are at the end.
+What to expect if you know Mininet, and what nanonet does not do.
 
-## Topologies
+## Coming from Mininet
 
-| Feature | Status | Notes |
-|---|---|---|
-| YAML topology files | Supported | `name`, `ipbase`, `ipbase6`, `arp`, `nat`, `controller` |
-| `single,n` | Supported | `--topo single,n` or `FromTemplate` |
-| `reversed,n` | Supported | `--topo reversed,n` |
-| `linear,k,n` | Supported | `--topo linear,k[,n]` |
-| `tree,depth,fanout` | Supported | `--topo tree,depth,fanout` |
-| `torus,rows,cols` | Supported | `--topo torus,rows,cols` |
-| Custom Rust topologies | Supported | Use the `Topology` builder API |
-| Custom Python `Topo` subclasses | Not implemented | Use the Rust API or YAML topology files |
+The concepts are the same: hosts are network namespaces, switches are bridges and links
+are veth pairs. Topologies are written in [YAML](yaml-reference.md) or
+[Rust](library.md) instead of Python.
 
-## Nodes
+### Command line
 
-| Feature | Status | Notes |
-|---|---|---|
-| Host network namespaces | Supported | Persistent netns in `/run/netns` |
-| Host IP / CIDR / subnet mask | Supported | IPv4 and explicit IPv6 |
-| IPv6 auto-allocation | Supported | `ipbase6` |
-| Host gateway / default route | Supported | `gateway` field / `add_default_route` |
-| Host forwarding / router mode | Supported | `forwarding: true` enables IPv4/IPv6 forwarding in the namespace |
-| Host MAC | Supported | Per-host `mac` field; `--mac` sequential policy |
-| Static ARP/NDP | Supported | `--arp` / `with_static_arp(true)` |
-| Host commands / shell | Supported | `/bin/sh -c`, `setns` |
-| Node names in host commands | Supported | `h1 ping h2`; private `/etc/hosts` per command |
-| Background commands, output polling | Supported | `sendCmd`, `pollOutput`, `wait` |
-| Host `popen` | Supported | Rust `Host::spawn_program` |
-| Host CPU limits | Supported | `cpu` field; needs cgroup v2 and root or a delegated cgroup. CPU pinning is not implemented |
-| `privateDirs` / host mounts | Not implemented | |
-| Linux bridge switch | Supported | Default backend |
-| Open vSwitch switch | Supported | Native OVSDB JSON-RPC |
-| OVS fail mode / STP / controller | Supported | Via OVSDB and the shell |
-| OVS VLAN/tag/trunk configuration | Supported | YAML `vlan` / `vlan_trunks`, `ovs::set_port_vlan`, shell `ovs-vsctl set port` |
-| Controllers (standalone/none/remote) | Supported | Fail mode standalone/secure |
-| Stable datapath IDs | Supported | From the switch name or YAML `dpid` |
-| Spawned external controller process | Supported | Readiness probe + teardown |
-| OpenFlow flow control | Supported | `dpctl` and `ovs-ofctl` in the shell, scenario steps, `Switch` methods in Rust; requires `ovs-ofctl` |
-| Stable OpenFlow port numbers | Supported | `<switch>-eth<n>` is port `n` |
+| Mininet | nanonet |
+|---|---|
+| `mn --topo tree,2,2` | `nanonet up --topo tree,2,2` |
+| `mn --custom topo.py --topo mytopo` | `nanonet up topology.yaml` |
+| `mn --test pingall` | `nanonet up --topo single,2 --test pingall` |
+| `mn --link tc,bw=10,delay=5ms` | `nanonet up --topo single,2 --link bw=10,delay=5ms` |
+| `mn --switch ovsk` | `nanonet up --topo single,2 --switch ovs` |
+| `mn --controller remote,ip=...` | `nanonet up --topo single,2 --switch ovs --controller remote,ip=...,port=...` |
+| `mn --mac --arp --nat` | The same options of `nanonet up` |
+| `mn -c` | `nanonet clean` |
 
-## Links and traffic control
+In the shell, `nodes`, `net`, `dump`, `links`, `pingall`, `iperf`, `xterm`, `dpctl`,
+`link s1 h1 down` and `h1 ping h2` work as you would expect.
+[`nanonet up`](cli.md#nanonet-up) and the [interactive shell](cli.md#interactive-shell)
+list everything.
 
-| Feature | Status | Notes |
-|---|---|---|
-| veth link pairs | Supported | `<node>-eth<port>` naming |
-| Bandwidth | Supported | HTB class rate (`bw` Mbps) |
-| Delay / jitter | Supported | 64-bit nanosecond attributes |
-| Loss / corrupt / reorder / duplicate | Supported | Percentage values |
-| Queue limit | Supported | `max_queue_size` |
-| Offload control | Supported | GSO/TSO/GRO disabled on link interfaces via ethtool ioctl |
-| Runtime link up/down | Supported | `link n1 n2 up\|down` |
-| Runtime link reconfiguration / clear | Supported | `link n1 n2 key=value,...` / `clear` |
-| Per-direction asymmetric shaping | Supported | `reverse` map in YAML / `rev_*` keys / `set_link_params_directional` |
-| HTB shaping | Supported | Root HTB qdisc + leaf class, netem leaf under the class |
+### Python API
 
-## Addressing, NAT and lifecycle
+| Mininet | nanonet in Rust |
+|---|---|
+| `Topo` subclass | `Topology` builder |
+| `net.start()` and `net.stop()` | `Runtime::deploy(topology)`, and dropping the `Runtime` |
+| `h1.cmd('...')` | `host.output_shell("...")` |
+| `h1.popen('...')` | `host.spawn_shell("...")` or `host.spawn_program(...)` |
+| `net.pingAll()` | `runtime.ping_all(2)` |
+| `net.iperf((h1, h2))` | `runtime.iperf_pair("h1", "h2", 5)` |
+| `net.configLinkStatus('h1', 's1', 'down')` | `runtime.set_link_state("h1", "s1", false)` |
+| `TCLink(bw=10, delay='5ms')` | `LinkParams` |
+| `CPULimitedHost` | `topology.set_host_cpu("h1", 0.5)` |
 
-| Feature | Status | Notes |
-|---|---|---|
-| IPv4 auto-allocation (`ipbase`) | Supported | `--ipbase` |
-| Prefix length override | Supported | `--prefixlen` |
-| Duplicate IP detection | Supported | Build-time error |
-| NAT gateway (`--nat`) | Partial | Native `nat0`, veth, routes, forwarding; masquerade requires optional `iptables`/`nft` |
-| Crash recovery state + `clean` | Supported | `/run/nanonet`, PID start-time validation |
-| Namespace process cleanup on teardown | Supported | Kills processes in host netns |
-| Clean teardown on signals | Supported | SIGTERM; SIGINT only with non-terminal input |
-| Ctrl-C stops the current shell command | Supported | Topology and background commands keep running |
-| Library Ctrl-C/SIGKILL leftovers | Supported via `nanonet clean` | Provisional state written before deploy |
+### What works differently
 
-## CLI and shell
+- **Switches are Linux bridges by default.** Open vSwitch, VLANs, OpenFlow and
+  controllers need `--switch ovs` or `switch_type: OpenvSwitch`.
+- **No controller is started by default.** Open vSwitch switches learn addresses by
+  themselves until you set one.
+- **Each host command runs in a new shell.** `cd` and variables do not carry over to
+  the next command. Use `h1 bash` to work inside a host.
+- **Delays are per direction**, as in Mininet: 5 ms on a link adds 10 ms to the
+  round trip.
 
-| Feature | Status | Notes |
-|---|---|---|
-| `up`, `validate`, `exec`, `list`, `clean`, `run`, `serve`, `doctor`, `upgrade`, `uninstall` | Supported | |
-| `--topo`, `--switch`, `--controller` | Supported | See the [CLI reference](cli.md) |
-| `--mac`, `--arp`, `--nat`, `--prefixlen`, `--link`, `--noecho`, `--xterm` | Supported | |
-| `--test pingall`, `pingpair`, `iperf` | Supported | |
-| `nodes`, `net`, `dump`, `links`, `intfs`, `ports` | Supported | |
-| `pingall`, `pingallfull`, `pingpair` | Supported | |
-| `iperf`, `iperfudp` | Supported | Uses `iperf` or falls back to `iperf3` |
-| `sendCmd`, `pollOutput`, `wait` | Supported | |
-| Host shell in the same terminal | Supported | `h1 bash` |
-| `xterm`, `gterm` | Supported | Requires `xterm` |
-| `tcpdump` | Supported | Requires `tcpdump` |
-| `waitListening` | Supported | Uses bash `/dev/tcp` probe |
-| `ovs-vsctl` subset | Supported | OVSDB-backed, no subprocess |
-| `dpctl show/dump-ports` | Supported | OVSDB-backed |
-| `dpctl dump-flows/add-flow/del-flows`, `ovs-ofctl` | Supported | Uses `ovs-ofctl` |
-| `source`, `sh`, `time`, `noecho`, `exit` | Supported | |
-| `miniedit` GUI | Not implemented | |
-| Wireless / radio emulation | Not implemented | Out of scope for this repository |
+### Not available
+
+- Python topologies and the shell's `py` command
+- The MiniEdit graphical editor
+- Private directories and mounts per host (`privateDirs`)
+- Pinning hosts to CPU cores
+- Wireless networks
 
 ## Limitations
 
-- nanonet is early beta software; the Rust API and YAML fields may change
-  between releases.
-- `cd` and shell variables do not persist between host commands. Open a shell
-  with `h1 bash` to keep them.
-- Without `iptables` or `nft`, `--nat` cannot masquerade; the gateway still
-  routes to networks reachable from the root namespace.
-- With `--rootless`, `nanonet exec`, the system's Open vSwitch and Internet access
-  through NAT are not available. See [Rootless mode](operations.md#rootless-mode).
+- **Linux only**, with the kernel features listed in
+  [Requirements](getting-started.md#requirements).
+- **Beta:** the Rust API and the YAML format can change between releases.
+- **YAML gives an address only to a host's first interface.** A router needs
+  [one more step](yaml-reference.md#addressing).
+- **Internet access through NAT** needs `iptables` or `nft`. Without them, `nat0` only
+  reaches networks that have a route back.
+- **Rootless labs** have no Internet access, cannot use the system's Open vSwitch and
+  cannot be entered with `nanonet exec`. See
+  [Rootless mode](operations.md#rootless-mode).
+- **The machine is shared.** Labs use its CPUs, so a busy machine changes the results.
+  See [Accuracy](measurement.md#accuracy).

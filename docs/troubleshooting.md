@@ -78,8 +78,10 @@ sudo nanonet clean
 Make sure that Open vSwitch is installed and running (on Debian and Ubuntu, the
 `openvswitch-switch` package and service), or point
 `NANONET_OVS_DB_SOCK` at a private OVSDB socket. `nanonet doctor` reports the
-configured socket path and whether it exists. VLAN settings (`vlan`,
-`vlan_trunks`) require an Open vSwitch switch; Linux bridges reject them.
+configured socket path and whether it exists.
+
+`VLAN settings need ...` means that `vlan` or `vlan_trunks` is on a link where it cannot
+work. See [VLANs](yaml-reference.md#vlans).
 
 ## `ping` / `iperf` / `iperf3` missing
 

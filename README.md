@@ -103,8 +103,9 @@ use `nanonet --rootless up topology.yaml` instead. If `sudo` cannot find
   topology
 - [YAML reference](docs/yaml-reference.md) and
   [CLI and shell reference](docs/cli.md)
-- [Rust library](docs/library.md): build and control topologies from Rust
+- [Rust library](docs/library.md): build networks from Rust and use them in tests
 - [Experiments](docs/experiments.md): timed scenarios, checks and artifacts
+- [Compatibility](docs/compatibility.md): coming from Mininet, and limitations
 - [Troubleshooting](docs/troubleshooting.md): common errors and fixes
 
 [All documentation](docs/README.md) also covers the HTTP daemon, rootless mode,

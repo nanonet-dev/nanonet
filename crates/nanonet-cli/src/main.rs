@@ -158,7 +158,7 @@ struct UpArgs {
     #[arg(long = "link")]
     link: Option<String>,
 
-    /// Remove stale nanonet resources before deploying.
+    /// Only remove stale nanonet resources, like `nanonet clean`, and exit.
     #[arg(long)]
     clean: bool,
 

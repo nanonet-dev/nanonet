@@ -1,28 +1,28 @@
 # Experiments
 
-`nanonet run` deploys a YAML topology, runs an optional timed scenario,
-evaluates assertions, writes optional artifacts and tears the lab down.
+An experiment deploys a topology, changes it on a schedule and checks the result. The
+schedule and the checks go in a **scenario** file, so you can repeat the experiment on
+your machine or in CI.
+
+## Run one
 
 ```bash
-sudo nanonet run examples/topologies/basic.yaml \
-  --scenario examples/scenarios/link-impairment.yaml \
-  --artifacts /tmp/nanonet-run
+sudo nanonet run topology.yaml --scenario scenario.yaml
 ```
 
-It prints `PASS` or `FAIL` for each check and exits non-zero if any fails, so it
-can run in CI. The example scenario captures packets and needs `tcpdump`.
-
-A small scenario that slows a link down and checks the result:
+This scenario slows a link down and checks that the network still works:
 
 ```yaml
 name: slow-link
 duration: 1s
+
 steps:
   - at: 500ms
     action: link_params
     a: h1
     b: s1
     params: delay=20ms
+
 checks:
   - type: latency_max_ms
     source: h1
@@ -34,46 +34,66 @@ checks:
     max: 0
 ```
 
+nanonet runs the steps, then the checks. It prints `PASS` or `FAIL` for each check,
+removes the network and exits with an error if any check failed.
+
+The [examples](../examples/README.md#scenarios) include scenarios for link failures,
+throughput and OpenFlow.
+
+To develop a scenario, deploy the topology with `nanonet up` and run
+`scenario <file>` in the shell as often as you like. Changes made by its steps stay in
+place between runs.
+
 ## Scenario format
-
-Top-level fields:
-
-| Field | Required | Description |
-|---|---|---|
-| `name` | No | Scenario name |
-| `duration` | No | Total run time; defaults to the last step timestamp |
-| `steps` | No | Changes to make, in time order |
-| `checks` | No | Assertions evaluated after the last step (or duration) |
-
-Step fields:
 
 | Field | Description |
 |---|---|
-| `at` | Offset from scenario start (`500ms`, `2s`, `1.5s`) |
-| `action` | `link_down`, `link_up`, `link_params`, `link_clear`, `exec`, `capture`, `add_flow`, `del_flows` |
-| `a`, `b` | Link endpoints for link actions |
-| `params` | Link parameter spec for `link_params`, including `rev_*` overrides |
-| `host`, `command` | Host and shell command for `exec` |
-| `host`, `interface`, `output` | Packet capture settings for `capture` (uses `tcpdump`) |
-| `switch`, `flow` | Open vSwitch switch and flow for `add_flow`, in `ovs-ofctl` syntax |
-| `switch`, `match` | Switch and flows to delete for `del_flows`; without `match`, all of them |
+| `name` | Scenario name |
+| `steps` | Changes to make; see [Steps](#steps) |
+| `duration` | When to start the checks, counted from the start (default: right after the last step) |
+| `checks` | What to verify at the end; see [Checks](#checks) |
 
-Check types:
+All are optional. Unknown fields, and fields that a step's action does not use, are
+errors.
 
-| `type` | Fields | Pass condition |
+### Steps
+
+Each step has a time `at`, counted from the start (`500ms`, `2s`), and an `action`:
+
+| `action` | Fields | What it does |
 |---|---|---|
-| `ping` | `source`, `target`, optional `timeout` in seconds (default 2) | One ping succeeds |
-| `latency_max_ms` | `source`, `target`, `max`, optional `samples` (default 4) | No ping is lost and the average RTT <= `max` |
-| `loss_max_percent` | `source`, `target`, `max`, optional `samples` (default 4) | Measured loss <= `max`. An unreachable target counts as 100% |
-| `throughput_min_mbps` | `source`, `target`, `min`, optional `seconds` (default 2) | iperf TCP throughput >= `min` |
+| `link_down`, `link_up` | `a`, `b` | Disconnect or reconnect a link |
+| `link_params` | `a`, `b`, `params` | Replace the link's conditions with a [parameter spec](cli.md#link-parameter-specs) |
+| `link_clear` | `a`, `b` | Remove the link's conditions |
+| `exec` | `host`, `command` | Run a shell command in a host |
+| `capture` | `host`, `interface`, `output` | Capture packets to a file until the checks start; needs `tcpdump` |
+| `add_flow` | `switch`, `flow` | Add an OpenFlow flow |
+| `del_flows` | `switch`, optional `match` | Delete matching flows, or all of them |
 
-Captures stop before the checks run, so they do not include the checks' traffic. An
-`exec` command runs in the foreground: later steps wait until it finishes. Checks
-run one after another.
+- Steps run one at a time. An `exec` command delays later steps until it finishes; end
+  it with `&` to keep it running in the background.
+- An `exec` command that fails does not fail the scenario. Verify its effect with a
+  check.
 
-Unknown fields, and step fields that the action does not use, are errors.
+### Checks
+
+| `type` | Fields | Passes if |
+|---|---|---|
+| `ping` | `source`, `target`, optional `timeout` in seconds (default 2) | One ping gets a reply |
+| `latency_max_ms` | `source`, `target`, `max`, optional `samples` (default 4) | The average round trip is at most `max`, with no loss |
+| `loss_max_percent` | `source`, `target`, `max`, optional `samples` (default 4) | At most `max` percent of pings are lost |
+| `throughput_min_mbps` | `source`, `target`, `min`, optional `seconds` (default 2) | TCP throughput is at least `min`; needs `iperf` or `iperf3` |
+
+- Checks run one after another, after all steps. They see the network as the last step
+  left it.
+- Leave a margin in `max` and `min`, because results [vary](measurement.md#accuracy).
+- With the default 4 samples, each lost ping counts as 25% loss. To measure small
+  losses, raise `samples`.
 
 ### OpenFlow steps
+
+These steps need an [Open vSwitch](yaml-reference.md#node-fields) switch and the
+`ovs-ofctl` tool. This blocks traffic from port 1 for half a second:
 
 ```yaml
 duration: 2s
@@ -88,29 +108,31 @@ steps:
     match: cookie=1/-1
 ```
 
-- Flow steps need the `ovs-ofctl` tool. See [OpenFlow flows](cli.md#openflow-flows)
-  for port numbers and the default flow.
-- `match` ignores priorities: `in_port=1` deletes every flow for that port. Tag
-  flows with a `cookie` to delete them selectively.
-- Checks start right after the last step. OVS can take a moment to apply flow
-  changes to recent traffic, so set `duration` a little later than the last step.
+- `match` ignores priorities, so `in_port=1` would delete every flow for that port. Tag
+  flows with a `cookie`, as here, to delete only those.
+- Open vSwitch can take a moment to apply a change to recent traffic. Set `duration` a
+  little later than the last step.
 
-See [`openflow.yaml`](../examples/scenarios/openflow.yaml) for a
-complete example.
+[OpenFlow flows](cli.md#openflow-flows) explains port numbers and the default flow.
 
-To develop a scenario, deploy with `nanonet up` and run `scenario <file>` in the
-shell. `stats`, `metadata` and `artifacts <dir>` are available there too.
+## Artifacts
 
-## Artifact directory
+`--artifacts <dir>` saves what you need to look into a result later:
 
-`--artifacts <dir>` (or `Runtime::collect_artifacts`) writes:
+| File | Contents |
+|---|---|
+| `scenario.json` | Check results, if there was a scenario |
+| `topology.json` | Hosts, switches and links as deployed |
+| `links.txt` | Interfaces and conditions of each link |
+| `stats.json` | Bytes, packets, errors and drops per interface |
+| `hosts/<name>-net.txt` | Addresses, routes and neighbours of each host; needs the `ip` command |
+| `metadata.json` | nanonet version, kernel, time, and the topology's name, size and hash |
 
-- `metadata.json`: nanonet version, kernel release, timestamp, PID, and the
-  topology's name, size and hash. The hash currently differs between runs of the
-  same topology, so do not use it to compare them;
-- `topology.json`: normalized host, switch and link description;
-- `stats.json`: per-link-endpoint rx/tx byte, packet, error and drop counters;
-- `links.txt`: deployed link endpoints and per-direction shaping parameters;
-- `hosts/<name>-net.txt`: `ip addr`, `ip route`, `ip neigh` and `ip -s link`
-  from each host (needs the `ip` command);
-- `scenario.json` (only from `nanonet run --scenario`): check results.
+The hash currently differs between runs of the same topology, so do not use it to
+compare them.
+
+In the shell, `artifacts <dir>` writes the same files except `scenario.json`.
+
+## Run in CI
+
+See [CI pipelines](operations.md#ci-pipelines).

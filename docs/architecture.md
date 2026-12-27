@@ -1,217 +1,144 @@
-# Architecture and concepts
+# Architecture
 
-## Concepts
+How nanonet works inside, for contributors and for anyone who wants to know what it
+does to their machine. To use nanonet, start with
+[Getting started](getting-started.md).
 
-### Hosts
+## Overview
 
-A **Host** is a persistent Linux **network namespace** (`netns`) backed by a
-bind mount in the namespace directory (`/run/netns` by default). Each host gets
-its own loopback, routing table, firewall rules and network interfaces. Commands
-execute inside the namespace with `setns`. Hosts can optionally enable IPv4/IPv6
-forwarding (`forwarding: true`) for router roles and can receive additional
-interface addresses through `Host::add_address_to_interface`.
+A nanonet network is made of standard Linux parts:
 
-### Switches
+| In the topology | On the machine |
+|---|---|
+| Host | A network namespace, with its own interfaces, routes and firewall |
+| Switch | A Linux bridge or an Open vSwitch bridge, in the root namespace |
+| Link | A veth pair: two connected virtual interfaces |
+| Link conditions | HTB and netem queueing disciplines (qdiscs) on both ends |
+| NAT gateway | A namespace `nat0` with an extra link to the root namespace |
 
-- **Linux bridge** (`LinuxBridge`): a Linux bridge created in the root network
-  namespace with `<switch>-ethN` ports.
-- **Open vSwitch** (`OpenvSwitch`): nanonet speaks the **OVSDB JSON-RPC
-  protocol** directly over `/var/run/openvswitch/db.sock` (or
-  `NANONET_OVS_DB_SOCK`) to create bridges, ports, interfaces, controllers,
-  fail modes and port VLAN tag/trunk settings, then manages veth ports and
-  traffic shaping natively. It never runs `ovs-vsctl`; only the optional OpenFlow
-  flow commands run `ovs-ofctl`.
+Hosts share the machine's files, users and processes. Only their network and
+`/etc/hosts` are separate.
 
-### Controllers and SDN
+nanonet talks to the kernel through netlink and to Open vSwitch through its database
+protocol, OVSDB. It does not run `ip`, `tc`, `brctl` or `ovs-vsctl`. The only programs
+it starts are:
 
-Controller specs support:
+- the ones you ask for: host commands, `ping`, `iperf`, `tcpdump`, `xterm` and
+  controllers;
+- `ovs-ofctl`, for OpenFlow flows;
+- `iptables` or `nft`, for NAT masquerading.
 
-- `default` / `standalone`: OVS standalone learning (no external controller);
-- `none`: no controller configuration;
-- `remote,ip=127.0.0.1,port=6653` or `remote,target=tcp:...`: attach OVS to a
-  remote OpenFlow controller (`fail_mode=secure`);
-- `cmd=<command>,ip=...,port=...`: spawn a controller process, wait for its TCP
-  target to listen, connect switches to it, and kill it during teardown.
+## Deployment
 
-Per-switch `controller` fields in YAML override the topology-level controller.
-Datapath IDs are fixed through `other_config:datapath-id`; `Topology::build`
-derives them from the `dpid` field or the switch name.
+1. **Validate** the topology and assign missing addresses. With NAT, add `nat0`.
+2. **Save a provisional state file**, so that `nanonet clean` can recover from a crash
+   at any later point.
+3. **Start the controller**, if nanonet has to run one, and wait for its port.
+4. **Create a namespace** for each host and a **bridge** for each switch.
+5. **Create the links.** Each veth pair starts with a temporary name in the root
+   namespace. Host ends move into their namespace and are renamed to
+   `<host>-eth<n>`; switch ends are attached to their bridge. Then nanonet sets MAC
+   addresses, link conditions and VLANs.
+6. **Configure the hosts** in parallel: loopback, addresses, gateway and forwarding,
+   then static ARP/NDP entries if requested.
+7. **Set up NAT**, if enabled.
+8. **Save the final state file.**
 
-### Links and traffic control
+Teardown removes links and NAT, kills processes left in the hosts, deletes the
+namespaces and bridges, stops the controller and removes the state file. It runs when
+`Runtime` is dropped, so a deployment that fails halfway is cleaned up too. Running it
+twice is safe.
 
-Each link is a **veth pair**. A qdisc on an endpoint shapes traffic leaving that
-interface: the `node_a` endpoint shapes `node_a -> node_b` and the `node_b`
-endpoint shapes `node_b -> node_a`. Link characteristics are applied natively
-via rtnetlink: bandwidth uses an **HTB** root qdisc and leaf class, while
-latency, jitter, packet loss, corruption, reordering, duplication and
-`max_queue_size` use a **netem** leaf (`TCA_OPTIONS` encoded directly, with no
-`tc` subprocess). GSO/TSO/GRO offloads are disabled with ethtool ioctls so
-shaping is not bypassed by segmentation offload. Link shaping can be replaced or
-cleared at runtime (`set_link_params`, `set_link_params_directional` or the shell's
-`link ... clear`); see [Link shaping](measurement.md).
+## Source layout
 
-### Addressing, VLANs, NAT and state
+In `crates/nanonet-core/src`, published as the `nanonet` library:
 
-- IPv6 auto-allocation from `ipbase6`; explicit IPv4/IPv6 addresses and
-  gateways supported; CIDR suffix syntax accepted.
-- Deterministic hashed or sequential MAC policy (`--mac`); static ARP/NDP
-  entries (`--arp`).
-- OVS access VLAN tags and trunk lists on switch-side link ports (`vlan`,
-  `vlan_trunks`, `ovs::set_port_vlan`, shell `ovs-vsctl set port ...`).
-- NAT gateway node (`nat0`) with an upstream veth to the root namespace,
-  topology route, forwarding, and saved/restored `ip_forward`. Masquerade is
-  configured with `iptables` or `nft` when available; routing/forwarding itself
-  is native.
-- Crash-recovery state in `/run/nanonet` records hosts, bridges, OVS bridges,
-  links, NAT cleanup data, namespace directory and owning process start time.
-  Teardown kills processes left in host namespaces and removes root-side veth
-  ends explicitly.
-- Each deployment gets a lab-scoped namespace directory and prefixed kernel
-  names for root-namespace resources, allowing concurrent labs with identical
-  topology node names. See [Performance and isolation](benchmarks.md).
+| File | Contents |
+|---|---|
+| `topology.rs` | The `Topology` builder, YAML parsing, validation and address allocation |
+| `topology/templates.rs` | `single`, `reversed`, `linear`, `tree` and `torus` |
+| `config.rs` | Host, switch, link and controller settings |
+| `experiment.rs` | Scenario steps and checks |
+| `runtime/mod.rs` | `Runtime`: deployment, teardown, measurements and artifacts |
+| `runtime/namespace.rs` | Creating and deleting network namespaces |
+| `runtime/netlink.rs` | Interfaces, addresses, routes, neighbours and qdiscs |
+| `runtime/tc.rs` | Encoding of netem and HTB options |
+| `runtime/lab.rs` | Per-lab directories and interface name prefixes |
+| `runtime/host.rs` | Host setup, commands, ping and counters |
+| `runtime/hosts.rs` | The `/etc/hosts` that makes node names resolve |
+| `runtime/exec.rs` | Running a command in a host, for `nanonet exec` |
+| `runtime/cgroup.rs` | CPU limits |
+| `runtime/link.rs` | Deployed links, MAC addresses and interface name checks |
+| `runtime/switch.rs` | `Switch`, for both kinds of bridge |
+| `runtime/ovs.rs` | The OVSDB client, and `ovs-ofctl` for flows |
+| `runtime/controller.rs` | Controllers started by nanonet |
+| `runtime/nat.rs` | The NAT gateway |
+| `runtime/state.rs` | State files and crash recovery |
 
-### Native invariants
+`crates/nanonet-cli/src` has the `nanonet` command: `main.rs` for the commands,
+`repl.rs` for the interactive shell, `daemon.rs` for the HTTP API and `update.rs` for
+`upgrade` and `uninstall`.
 
-Production setup and teardown does not invoke `ip`, `tc`, `brctl`, `ip netns`,
-`ovs-vsctl`, or `ovs-ofctl`. OVSDB is spoken natively. The only subprocesses
-are user workloads (`ping`, `iperf`, `/bin/sh -c ...`, `xterm`, `tcpdump`,
-spawned controllers), `ovs-ofctl` for OpenFlow flow commands, and `iptables` or
-`nft` for NAT masquerade when installed.
+## Details
 
-## Layers
+### Namespaces and threads
 
-- `topology.rs` — declarative blueprint, YAML parsing, validation, IPv4/IPv6
-  address allocation, MAC/ARP/NAT/controller/VLAN/forwarding options. The
-  builder accumulates errors and returns them from `build()`, which is
-  idempotent.
-- `topology/templates.rs` — compact topology templates (`single`, `reversed`,
-  `linear`, `tree`, `torus`).
-- `config.rs` — host/switch/link/controller configuration types, directional
-  link params, VLAN settings and controller spec parsing.
-- `runtime/namespace.rs` — persistent network namespaces in per-lab
-  subdirectories of the namespace directory; teardown kills processes still
-  attached to the namespace before unmounting.
-- `runtime/netlink.rs` — synchronous facade and `NetlinkPool` over rtnetlink.
-  Sockets are created *inside* the target namespace (the namespace guard is
-  released immediately because the socket remains bound to its namespace) and
-  driven by a shared multi-thread Tokio runtime. Supports links, renaming,
-  addresses, routes, neighbours, netem/HTB qdiscs and ethtool offload ioctls.
-  A pool caches one handle per namespace for the lifetime of a deployment.
-- `runtime/lab.rs` — lab-scoped namespace directory and short kernel-name
-  prefixes/hash names, including temporary veth naming for concurrent labs.
-- `runtime/host.rs` — host namespace, loopback/address/IPv6/gateway/forwarding
-  configuration, additional interface addresses, command execution and
-  background processes via `setns`, terminal/program spawning, TCP port
-  readiness polling, ping statistics and interface counters.
-- `runtime/cgroup.rs` — one cgroup v2 group per CPU-limited host. Commands join
-  it between `fork` and `exec`; an index file in the lab namespace directory lets
-  `nanonet exec` find it from another process.
-- `runtime/switch.rs` — unified `Switch` abstraction with
-  `SwitchKind::LinuxBridge` and `SwitchKind::OpenVSwitch`, including OVS port
-  VLAN tag/trunk config and user-facing vs kernel names.
-- `runtime/ovs.rs` — native OVSDB JSON-RPC client over the Unix socket with
-  stream JSON framing, transactions for bridges/ports/interfaces/controllers,
-  VLAN tag/trunk columns, fail mode, STP and datapath type. No `ovs-vsctl`
-  subprocesses; OpenFlow flow commands run the optional `ovs-ofctl`.
-- `runtime/controller.rs` — spawned external controller process lifecycle with
-  TCP readiness probing and process cleanup.
-- `runtime/link.rs` — deployed veth metadata, deterministic/sequential MAC
-  helpers and interface-name validation.
-- `runtime/tc.rs` — native `netem` and `htb` option encoding: netem delay,
-  jitter, loss, corrupt, reorder, duplication, queue limit, optional rate; HTB
-  root glob and class parameters, rate tables and 64-bit rate attributes.
-- `runtime/nat.rs` — NAT gateway namespace with upstream veth, routes,
-  forwarding, saved/restored `ip_forward` and optional `iptables`/`nft`
-  masquerade.
-- `runtime/state.rs` — crash-recovery state in `/run/nanonet` including hosts,
-  bridges, OVS bridges, NAT cleanup data, lab namespace directory and process
-  start time.
-- `runtime/exec.rs` — `pre_exec` `setns` argv execution for `nanonet exec`.
-- `runtime/hosts.rs` — per-lab hosts file, bind-mounted over `/etc/hosts` in a
-  private mount namespace for each command so node names resolve.
-- `experiment.rs` — timed scenario parsing/execution, structured checks,
-  metadata and artifact collection.
-- `nanonet-cli` — `clap` commands, signal handling, daemon HTTP API,
-  `ovs-vsctl`/`dpctl` subset, `run`/`serve`/`doctor`, monitoring commands and
-  the interactive shell.
+A namespace normally disappears with its last process. To keep it, nanonet does what
+`ip netns add` does: a short-lived child process creates the namespace and bind-mounts
+`/proc/self/ns/net` onto a file in the namespace directory. That directory is a shared
+mount, so that the files can be removed later.
 
-## Deploy lifecycle
+`setns`, which enters a namespace, only affects the calling thread. nanonet enters a
+host's namespace just long enough to open a netlink socket there. The socket stays bound
+to that namespace after the thread leaves, and is reused for the whole deployment.
+This is also what lets hosts be configured in parallel.
 
-1. Validate topology and allocate missing IPv4/IPv6 addresses. When NAT is
-   enabled, allocate `nat0` from `ipbase`, attach it to the first switch and set
-   missing host gateways to it. Allocate a lab scope and write provisional state
-   before touching the kernel.
-2. Spawn external controller processes if configured.
-3. Create one network namespace per host in the lab-scoped directory.
-4. Create one switch per switch config (Linux bridge or OVS bridge via OVSDB)
-   with prefixed kernel names.
-5. For each link:
-   - create a uniquely named temporary veth pair in the root namespace;
-   - move host ends into their namespace with `IFLA_NET_NS_FD` and rename them
-     to `<node>-eth<port>`;
-   - rename switch ends to the lab-prefixed root names and attach them to a
-     Linux bridge with `IFLA_MASTER` or add an OVS port through OVSDB;
-   - set deterministic/sequential/custom MACs, bring interfaces up, disable
-     offloads and install HTB+netem shaping for the appropriate direction;
-   - apply OVS VLAN tag/trunk settings when configured.
-6. Configure host namespaces in parallel (loopback, addresses, IPv6, gateways,
-   forwarding); install static ARP/NDP entries when requested using pooled
-   netlink handles.
-7. If NAT is enabled, create the upstream veth pair, route, forwarding and
-   optional masquerade rules.
-8. Write the final state file and enter the shell (or run scenarios/tests and
-   tear down).
+Commands enter the namespace between `fork` and `exec`, so nanonet itself never moves.
+Each command also gets a private mount namespace in which `/etc/hosts` lists the
+topology's nodes.
 
-Teardown removes link shaping/routes/NAT, kills processes in host namespaces,
-deletes namespaces, removes the lab namespace directory, deletes bridges and OVS
-bridges, kills spawned controllers, restores forwarding settings and removes the
-state file. `Runtime` implements `Drop`, and teardown is idempotent, so partial
-deployments and Ctrl-C paths are cleaned up.
+### Traffic control encoding
 
-## Namespace and threading safety
+Each end of a link shapes the traffic leaving it, which is why the two directions can
+[differ](measurement.md#direction).
 
-`setns` is per-thread. A netlink or ioctl socket is created while the calling
-thread is inside the target namespace and remains bound to it after the thread
-returns to the root namespace. Requests are driven by a shared Tokio runtime;
-host namespaces can be configured concurrently from independent threads because
-each thread enters its own namespace only while creating its socket. Workload
-commands use `CommandExt::pre_exec` to call `setns` immediately before `exec`,
-so the parent CLI never changes namespace.
+- **Without a bandwidth limit**, the interface has a root `netem` qdisc. Its options
+  are a `struct tc_netem_qopt`, with the queue limit and duplication, followed by
+  attributes for 64-bit delay and jitter, reordering and corruption.
+- **With a bandwidth limit**, the root is an `htb` qdisc with a single class, whose
+  rate and ceiling are equal. A `netem` qdisc under that class does the rest.
 
-Namespace creation mirrors `ip netns add`: a short-lived child unshares
-`CLONE_NEWNET`, bind-mounts `/proc/self/ns/net` onto the target file, and exits.
-The parent checks the child's exit status. The base namespace directory is made
-a shared mount before bind-mounting to avoid propagation into the host mount
-namespace; lab subdirectories inherit propagation from it so they remain
-removable.
+Segmentation offloads (GSO, TSO and GRO) are disabled with ethtool ioctls. Otherwise
+the qdisc would see large merged packets and apply limits to those.
 
-## Traffic control encoding
+### Open vSwitch
 
-Link parameters are encoded directly via rtnetlink. Links without bandwidth use
-a root `netem` qdisc: the `TCA_OPTIONS` payload is a raw `struct tc_netem_qopt`
-followed by `TCA_NETEM_LATENCY64`, `TCA_NETEM_JITTER64`, `TCA_NETEM_REORDER`
-and `TCA_NETEM_CORRUPT` attributes. The qopt `limit` field carries
-`max_queue_size` and the `duplicate` field carries duplication probability.
-Links with bandwidth use a root `htb` qdisc (`TCA_HTB_INIT`, default class 1:1),
-a leaf `htb` class (`TCA_HTB_PARMS`, rate/ceil tables, 64-bit rate attributes)
-with rate == ceil, and a `netem` leaf qdisc underneath for delay/loss/etc.
-GSO/TSO/GRO offloads are disabled with ethtool ioctls on link interfaces.
-Clearing link parameters deletes the root qdisc idempotently. No `tc` process is
-started.
+Each change is an OVSDB transaction that adds or removes bridge, port, interface and
+controller rows. Settings map to columns:
 
-## SDN and controllers
+| Setting | Where in OVSDB |
+|---|---|
+| VLANs | `tag` and `trunks` of the port |
+| Datapath ID | `other_config:datapath-id` of the bridge |
+| No controller | `fail_mode=standalone`: the bridge works as a learning switch |
+| Remote or spawned controller | `fail_mode=secure`: only the controller's flows apply |
 
-Open vSwitch bridges are managed through OVSDB JSON-RPC transactions: the root
-`Open_vSwitch` row is ensured, bridge/port/interface rows are inserted or
-deleted, `next_cfg` is bumped, and controller rows are linked. Bridges default
-to `fail_mode=standalone` (learning switch); remote or spawned controllers switch
-them to `fail_mode=secure`. Port VLAN settings update the `Port` row's `tag`
-and `trunks` columns. External controller processes are started with
-`/bin/sh -c`, probed with TCP `connect` on `tcp:`/`ptcp:` targets, and killed
-on teardown.
+### NAT
 
-## Tests
+`nat0` is a host connected to the first switch and, through an extra veth pair, to the
+root namespace. nanonet adds a route to the topology's network, enables IP forwarding
+and restores its previous value on teardown. Routing needs no other tools; only
+masquerading, which gives Internet access, uses `iptables` or `nft`.
 
-Unit tests cover parsing, validation, address allocation and the netlink and OVSDB
-encodings. CLI smoke tests and the runtime suite deploy real topologies inside user
-namespaces, without root. See [Development](development.md#test-commands).
+### CPU limits
+
+Each limited host gets a cgroup v2 group, which commands join between `fork` and
+`exec`. An index file in the lab's namespace directory lets `nanonet exec` find the
+group from another process.
+
+### State files
+
+State files in `/run/nanonet` list everything a lab created, and which process owns it.
+The process is identified by PID and start time, because Linux reuses PIDs.
+`nanonet clean` uses them to remove labs whose process is gone. See also
+[Running labs side by side](benchmarks.md#running-labs-side-by-side).

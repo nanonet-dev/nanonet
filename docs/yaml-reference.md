@@ -1,8 +1,8 @@
 # YAML topology reference
 
 Topologies can be described in YAML for `nanonet validate`, `nanonet up`,
-`nanonet run` and `POST /labs`. A JSON Schema is available at
-[`../schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json).
+`nanonet run` and the [HTTP daemon](daemon.md). Your editor can check them as you
+type; see [Editor support](#editor-support).
 
 Unknown fields are errors, so a typo such as `dealy` cannot silently change an
 experiment. The same goes for fields that do not apply, such as `cpu` on a
@@ -123,19 +123,20 @@ keep node names to 10 or fewer.
 | `vlan` | No | OVS access VLAN tag (0-4095) on the switch endpoint |
 | `vlan_trunks` | No | OVS trunk VLAN list on the switch endpoint (integers 0-4095) |
 
-### Direction semantics
+### Direction
 
 Parameters apply in both directions, so `delay: 5ms` adds about 10 ms to the
 round-trip time. Fields in `reverse` replace them from `node_b` to `node_a`. See
 [Link shaping](measurement.md).
 
-### VLANs and forwarding
+### VLANs
 
 - `vlan` and `vlan_trunks` apply to the switch port of a link between a host and
   an `OpenvSwitch` switch. On any other link they are an error.
 - Links between `OpenvSwitch` switches carry all VLANs, tagged.
-- `forwarding: true` writes `net.ipv4.ip_forward=1` and IPv6 `all.forwarding=1`
-  inside the host namespace.
+
+[`openvswitch-vlan.yaml`](../examples/topologies/openvswitch-vlan.yaml) is a complete
+example.
 
 ## Addressing
 
@@ -158,3 +159,15 @@ round-trip time. Fields in `reverse` replace them from `node_b` to `node_a`. See
 `nanonet validate topology.yaml` reports errors without root and without changing
 anything. Deploying runs the same checks first, so an invalid topology is never
 partly deployed.
+
+## Editor support
+
+[`schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json)
+gives editors completion and error checking for topology files. With the YAML
+language server, used by VS Code and others, add this as the first line of a file:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nanonet-dev/nanonet/main/schema/nanonet-topology.schema.json
+```
+
+The schema does not catch everything: `nanonet validate` has the final word.

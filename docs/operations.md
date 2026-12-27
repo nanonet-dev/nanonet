@@ -1,5 +1,8 @@
 # Operations
 
+Running nanonet in different environments: without root, with CPU limits, in
+containers, as a service and in CI.
+
 ## Preflight checks
 
 Run [`nanonet doctor`](cli.md#nanonet-doctor) before deploying on a new machine. It
@@ -92,18 +95,6 @@ sudo install -m 0644 packaging/nanonet.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now nanonet
 ```
-
-## Editor schema
-
-[`schema/nanonet-topology.schema.json`](../schema/nanonet-topology.schema.json)
-gives editors completion and error checking for topology files. With the YAML
-language server, used by VS Code and others, add this as the first line of a file:
-
-```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/nanonet-dev/nanonet/main/schema/nanonet-topology.schema.json
-```
-
-The schema does not catch everything: `nanonet validate` has the final word.
 
 ## CI pipelines
 

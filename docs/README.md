@@ -12,9 +12,9 @@ New here? Start with [Getting started](getting-started.md).
 |---|---|
 | [Getting started](getting-started.md) | Install nanonet, deploy a first topology and explore it |
 | [Experiments](experiments.md) | Timed scenarios, pass/fail checks, captures and artifacts |
-| [Rust library](library.md) | Build and control topologies from Rust |
+| [Rust library](library.md) | Build networks from Rust, run programs in them and write tests |
 | [HTTP daemon](daemon.md) | Control labs through a JSON API |
-| [Operations](operations.md) | Rootless mode, CPU limits, containers and systemd |
+| [Operations](operations.md) | Rootless mode, CPU limits, containers, systemd and CI |
 | [Troubleshooting](troubleshooting.md) | Common errors and fixes |
 
 ## Reference
@@ -24,7 +24,7 @@ New here? Start with [Getting started](getting-started.md).
 | [YAML topologies](yaml-reference.md) | Every field for nodes, links and addressing |
 | [CLI and shell](cli.md) | Every command, option and shell command |
 | [Link shaping](measurement.md) | What delay and bandwidth mean per direction, and accuracy |
-| [Compatibility](compatibility.md) | Supported features and limitations |
+| [Compatibility](compatibility.md) | Coming from Mininet, and limitations |
 
 ## Internals
 

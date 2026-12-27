@@ -6,14 +6,8 @@
 nanonet/
 ├── assets/                      # Design assets
 ├── crates/
-│   ├── nanonet-core/            # Library published as `nanonet`
-│   │   ├── src/topology.rs      # Blueprint, YAML parsing, validation, address allocation
-│   │   ├── src/topology/        # Template builders (single/linear/tree/torus)
-│   │   ├── src/config.rs        # Host/switch/link/controller configuration types
-│   │   ├── src/experiment.rs    # Timed scenarios, checks, metadata/artifacts
-│   │   └── src/runtime/         # Namespaces, rtnetlink, hosts, switches, OVSDB,
-│   │                            # controllers, tc/netem/HTB, NAT, state, exec, lab scope
-│   └── nanonet-cli/             # CLI published as `nanonet-cli`, binary `nanonet`
+│   ├── nanonet-core/            # Library, published as `nanonet`
+│   └── nanonet-cli/             # Command line, published as `nanonet-cli`
 ├── docs/                        # Documentation; README.md is the index
 ├── examples/                    # Ready-to-run examples
 │   ├── topologies/              # YAML topologies
@@ -25,6 +19,8 @@ nanonet/
 ├── Dockerfile
 └── README.md
 ```
+
+[Architecture](architecture.md#source-layout) describes the source files of both crates.
 
 ## Test commands
 
@@ -56,21 +52,12 @@ The CPU limit test is skipped unless `NANONET_CGROUP_DIR` is set. To run it, use
 the delegated-cgroup command from [CPU limits](operations.md#cpu-limits) with
 `unshare -Urmn cargo test -p nanonet --test runtime -- --ignored host_cpu`.
 
-## Environment overrides
+Tests and rootless setups use the [environment variables](cli.md#environment-variables)
+of the CLI. `NANONET_ROOTLESS` is internal: `--rootless` sets it to mark the restarted
+process.
 
-- `NANONET_NETNS_DIR` — base namespace directory (default `/run/netns`)
-- `NANONET_RUN_DIR` — state directory (default `/run/nanonet`)
-- `NANONET_CGROUP_DIR` — existing cgroup v2 directory for host CPU limits
-  (default `/sys/fs/cgroup/nanonet`, created on demand)
-- `NANONET_OVS_DB_SOCK` — OVSDB socket path
-- `NANONET_ROOTLESS` — internal marker set by `--rootless`
-- `RUST_LOG` — tracing filter
-
-Normal use does not need them; they exist for tests and rootless setups.
-
-## Benchmarks
-
-See [Measure deployment time](benchmarks.md#measure-deployment-time).
+To measure deployment speed, see
+[Measure deployment time](benchmarks.md#measure-deployment-time).
 
 ## CI
 

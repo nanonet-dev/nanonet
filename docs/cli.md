@@ -86,7 +86,7 @@ sudo nanonet run topology.yaml \
 
 Options: `--scenario <file>`, `--artifacts <dir>`, `--ipbase <CIDR>`,
 `--name <name>`. It deploys, runs the scenario steps/checks, writes artifacts,
-prints PASS/FAIL lines for each check, tears down and exits non-zero if any
+prints `PASS` or `FAIL` for each check, tears down and exits non-zero if any
 check fails. See [Experiments](experiments.md).
 
 ### `nanonet serve`
@@ -201,6 +201,8 @@ work, and node names resolve to their addresses. Each command gets a new shell:
 
 Command history is saved in `~/.nanonet_history`.
 
+### Look around
+
 | Command | Description |
 |---|---|
 | `nodes` | List hosts and switches |
@@ -209,43 +211,62 @@ Command history is saved in `~/.nanonet_history`.
 | `links` / `intfs` / `ports` | List links, interfaces or switch ports |
 | `dumpNodeConnections` / `dumpPorts` | Show node connections / switch ports |
 | `stats` | Show per-interface byte/packet/error/drop counters |
-| `metadata` | Show version, kernel, topology hash and topology counts |
-| `artifacts <dir>` | Write metadata, topology, stats and host diagnostics |
-| `scenario <file>` | Run a timed scenario with assertions |
+| `metadata` | Show version, kernel, topology hash and size |
+
+### Run commands in hosts
+
+| Command | Description |
+|---|---|
+| `<host> <command...>` | Run a command in a host |
+| `sendCmd <host> <command...>` | Start a command in the background |
+| `pollOutput <host>` | Show new output from a background command |
+| `wait` | Wait for all background commands to finish; Ctrl-C stops waiting |
+| `waitListening <host> <port> [timeout]` | Wait for a host TCP port to listen; needs `bash` |
+| `tcpdump <host> [args...]` | Run tcpdump in a host |
+| `xterm [host...]` / `gterm [host...]` | Open terminal windows inside hosts |
+
+### Test and change the network
+
+| Command | Description |
+|---|---|
 | `pingall [timeout]` | Ping every pair of hosts |
-| `pingallfull [timeout]` | Ping every ordered pair of hosts |
+| `pingallfull [timeout]` | Ping every pair of hosts in both directions |
 | `pingpair <h1> <h2>` | Ping one pair of hosts |
 | `iperf <h1> <h2> [secs]` | TCP throughput test |
 | `iperfudp <h1> <h2> [secs]` | UDP throughput test |
 | `link <n1> <n2> up\|down` | Enable or disable a link |
-| `link <n1> <n2> bw=10,delay=5ms,loss=1` | Replace link shaping (supports `rev_*` overrides) |
-| `link <n1> <n2> clear` | Remove link shaping |
-| `<host> <command...>` | Run a command inside a host namespace |
-| `sendCmd <host> <command...>` | Start a command in the background |
-| `pollOutput <host>` | Show new output from a background command |
-| `wait` | Wait for all background commands to finish; Ctrl-C stops waiting |
-| `xterm [host...]` / `gterm [host...]` | Open terminal windows inside hosts |
-| `tcpdump <host> [args...]` | Run tcpdump inside a host namespace |
-| `waitListening <host> <port> [timeout]` | Wait for a host TCP port to listen |
-| `ovs-vsctl show\|list-br\|list-ports\|add-br\|del-br\|add-port\|del-port\|set-controller\|del-controller\|set-fail-mode` | Manage OVS through OVSDB |
-| `ovs-vsctl set port <port> tag=<id> trunks=<a,b>` | Set the VLAN tag or trunks of a port (`none` removes them) |
-| `dpctl show\|dump-ports [switch]` | Show OVS bridge information |
-| `dpctl dump-flows [switch]` | Show OpenFlow flows of one or all OVS switches |
+| `link <n1> <n2> bw=10,delay=5ms,loss=1` | Replace the link's [parameters](#link-parameter-specs) |
+| `link <n1> <n2> clear` | Remove the link's parameters |
+| `scenario <file>` | Run a [scenario](experiments.md) |
+| `artifacts <dir>` | Save [artifacts](experiments.md#artifacts) |
+
+### Manage Open vSwitch
+
+| Command | Description |
+|---|---|
+| `dpctl show\|dump-ports [switch]` | Show bridge information |
+| `dpctl dump-flows [switch]` | Show OpenFlow flows of one or all switches |
 | `dpctl add-flow <switch> <flow>` | Add an OpenFlow flow |
 | `dpctl del-flows <switch> [match]` | Delete matching flows, or all of them |
 | `ovs-ofctl [options] <command> <switch> [args...]` | Run any `ovs-ofctl` command on a switch |
-| `sh <command...>` | Run a command in the root namespace |
+| `ovs-vsctl show\|list-br\|list-ports\|add-br\|del-br\|add-port\|del-port\|set-controller\|del-controller\|set-fail-mode` | Manage bridges and ports |
+| `ovs-vsctl set port <port> tag=<id> trunks=<a,b>` | Set the VLAN tag or trunks of a port (`none` removes them) |
+
+See [OpenFlow flows](#openflow-flows) and [Open vSwitch names](#open-vswitch-names).
+
+### Control the shell
+
+| Command | Description |
+|---|---|
+| `sh <command...>` | Run a command on your machine, outside the hosts |
 | `source <file>` | Run shell commands from a file |
 | `time` / `noecho` | Toggle command timing / sourced-command echo |
 | `help` | Show command help |
-| `exit` / `quit` / Ctrl-D | Tear down and exit |
+| `exit` / `quit` / Ctrl-D | Remove the topology and exit |
 
 Ctrl-C stops the current command and returns to the prompt; the topology,
 background commands, terminals and spawned controllers keep running. When input
 is not a terminal (for example a piped script), Ctrl-C tears down and exits.
-
-Leaving the nanonet shell tears down the topology and removes namespaces,
-bridges, veths, OVS bridges, controllers and state files.
 
 ### Open vSwitch names
 
@@ -313,12 +334,15 @@ Only the network and `/etc/hosts` are specific to the host. Files, users and
 processes are those of your machine, so with `sudo` the shell is a root shell on
 your real filesystem.
 
-## Environment overrides
+## Environment variables
 
-- `NANONET_NETNS_DIR`: base namespace directory (default `/run/netns`)
-- `NANONET_RUN_DIR`: state directory (default `/run/nanonet`)
-- `NANONET_CGROUP_DIR`: cgroup for [CPU limits](operations.md#cpu-limits) (default
-  `/sys/fs/cgroup/nanonet`)
-- `NANONET_OVS_DB_SOCK`: OVSDB socket path (default
-  `/var/run/openvswitch/db.sock`, fallback `/run/openvswitch/db.sock`)
-- `RUST_LOG`: tracing filter for diagnostics (e.g. `RUST_LOG=nanonet=debug`)
+Normal use does not need these variables. They also apply to programs that use the
+[Rust library](library.md).
+
+| Variable | Description | Default |
+|---|---|---|
+| `NANONET_NETNS_DIR` | Directory for host namespaces | `/run/netns` |
+| `NANONET_RUN_DIR` | Directory for state files | `/run/nanonet` |
+| `NANONET_CGROUP_DIR` | Existing cgroup v2 directory for [CPU limits](operations.md#cpu-limits) | `/sys/fs/cgroup/nanonet`, created if needed |
+| `NANONET_OVS_DB_SOCK` | Open vSwitch database socket | `/var/run/openvswitch/db.sock`, then `/run/openvswitch/db.sock` |
+| `RUST_LOG` | Log filter of the `nanonet` command, such as `nanonet=debug` | |

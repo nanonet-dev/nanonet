@@ -195,7 +195,6 @@ impl Topology {
         }
     }
 
-    /// Set OVS VLAN tag/trunk configuration for the switch endpoint of a link.
     /// Set the OpenFlow datapath ID of an Open vSwitch switch.
     pub fn set_switch_dpid(&mut self, name: &str, dpid: u64) -> bool {
         match self.switches.iter_mut().find(|s| s.name() == name) {
@@ -240,6 +239,7 @@ impl Topology {
         warnings
     }
 
+    /// Set OVS VLAN tag/trunk configuration for the switch endpoint of a link.
     pub fn set_link_vlan(
         &mut self,
         node_a: &str,
