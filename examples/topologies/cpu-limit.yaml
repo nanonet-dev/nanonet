@@ -1,0 +1,30 @@
+# Hosts with different CPU limits:
+#   sudo nanonet up examples/topologies/cpu-limit.yaml
+# In the shell, run the same work in both hosts and compare the times:
+#   fast bash -c 'time for ((i = 0; i < 200000; i++)); do :; done'
+#   slow bash -c 'time for ((i = 0; i < 200000; i++)); do :; done'
+# Requires cgroup v2. With --rootless, see docs/operations.md#cpu-limits.
+
+name: cpu-limit
+ipbase: 10.90.0.0/24
+
+nodes:
+  - name: fast
+    type: Host
+    ip: 10.90.0.1
+    subnet_mask: 24
+    cpu: 1           # one full CPU
+  - name: slow
+    type: Host
+    ip: 10.90.0.2
+    subnet_mask: 24
+    cpu: 0.2         # a fifth of one CPU
+  - name: s1
+    type: Switch
+    switch_type: LinuxBridge
+
+links:
+  - node_a: fast
+    node_b: s1
+  - node_a: slow
+    node_b: s1

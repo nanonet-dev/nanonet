@@ -1,29 +1,55 @@
-# VLAN access and trunk ports on Open vSwitch, plus a host with forwarding enabled.
-#   sudo nanonet up examples/topologies/openvswitch-vlan.yaml --no-repl
+# Two VLANs across two Open vSwitch switches joined by a trunk:
+#   sudo nanonet up examples/topologies/openvswitch-vlan.yaml --test pingall
 # Requires Open vSwitch (ovsdb-server and ovs-vswitchd).
+#
+#   h1 (VLAN 10) --- s1 === trunk === s2 --- h2 (VLAN 10)
+#   h3 (VLAN 20) ---'                  '---- h4 (VLAN 20)
+#
+# Only hosts in the same VLAN reach each other, although all share a subnet. The
+# expected result of pingall is therefore 2/6 passed: h1 <-> h2 and h3 <-> h4.
 
 name: openvswitch-vlan
 ipbase: 10.20.0.0/24
 
 nodes:
-  - name: r1
-    ip: 10.20.0.1
-    gateway: 10.20.0.254
-    forwarding: true
   - name: h1
+    type: Host
+    ip: 10.20.0.1
+    subnet_mask: 24
+  - name: h2
+    type: Host
     ip: 10.20.0.2
-
+    subnet_mask: 24
+  - name: h3
+    type: Host
+    ip: 10.20.0.3
+    subnet_mask: 24
+  - name: h4
+    type: Host
+    ip: 10.20.0.4
+    subnet_mask: 24
   - name: s1
+    type: Switch
+    switch_type: OpenvSwitch
+  - name: s2
     type: Switch
     switch_type: OpenvSwitch
 
 links:
-  - node_a: r1
-    node_b: s1
-    vlan: 10
+  # Access ports: the switch adds and removes the VLAN tag.
   - node_a: h1
     node_b: s1
-    vlan_trunks: [10, 20]
-    delay: 2ms
-    reverse:
-      delay: 5ms
+    vlan: 10
+  - node_a: h3
+    node_b: s1
+    vlan: 20
+  - node_a: h2
+    node_b: s2
+    vlan: 10
+  - node_a: h4
+    node_b: s2
+    vlan: 20
+  # Trunk: without VLAN settings, a port carries every VLAN, tagged. To limit a
+  # host's port to some VLANs, use `vlan_trunks: [10, 20]` on its link.
+  - node_a: s1
+    node_b: s2

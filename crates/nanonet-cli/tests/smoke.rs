@@ -63,6 +63,28 @@ fn validate_works_without_root_or_kernel_changes() {
 }
 
 #[test]
+fn example_topologies_are_valid() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topologies");
+    let mut checked = 0;
+    for entry in fs::read_dir(&dir).expect("read examples/topologies") {
+        let path = entry.unwrap().path();
+        let output = Command::new(bin())
+            .arg("validate")
+            .arg(&path)
+            .output()
+            .expect("run nanonet validate");
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "no topologies in {}", dir.display());
+}
+
+#[test]
 fn validate_rejects_reorder_without_delay() {
     let dir = temp_dir("invalid");
     let yaml = dir.join("bad.yaml");

@@ -1,0 +1,31 @@
+# A slow, lossy link with different conditions in each direction:
+#   sudo nanonet up examples/topologies/wan-link.yaml
+# In the shell, try `client ping -c 5 server` and `iperf client server`.
+
+name: wan-link
+ipbase: 10.80.0.0/24
+
+nodes:
+  - name: client
+    type: Host
+    ip: 10.80.0.1
+    subnet_mask: 24
+  - name: server
+    type: Host
+    ip: 10.80.0.2
+    subnet_mask: 24
+
+links:
+  # Upload, from client to server.
+  - node_a: client
+    node_b: server
+    bw: 5            # Mbps
+    delay: 30ms
+    jitter: 3ms
+    loss: 0.5        # percent
+    # Download, from server to client. Fields left out here, such as jitter,
+    # keep the values above.
+    reverse:
+      bw: 20
+      delay: 10ms
+      loss: 0.1

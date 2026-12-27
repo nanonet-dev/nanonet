@@ -1,0 +1,33 @@
+# Change link bandwidth, then check the throughput:
+#   sudo nanonet run examples/topologies/basic.yaml --scenario examples/scenarios/throughput.yaml
+# Requires iperf.
+#
+# basic.yaml limits h1 <-> s1 to 10 Mbps, so both checks would fail without the steps.
+
+name: throughput
+duration: 1s
+
+steps:
+  # Remove the limit and delay between h1 and s1.
+  - at: 0ms
+    action: link_clear
+    a: h1
+    b: s1
+  # Limit the link between the switches instead.
+  - at: 500ms
+    action: link_params
+    a: s1
+    b: s2
+    params: bw=50
+
+checks:
+  # h1 and h3 are both on s1: no limit on the way.
+  - type: throughput_min_mbps
+    source: h1
+    target: h3
+    min: 100
+  # h2 is behind the 50 Mbps link. Leave a margin for overhead and noise.
+  - type: throughput_min_mbps
+    source: h1
+    target: h2
+    min: 35
