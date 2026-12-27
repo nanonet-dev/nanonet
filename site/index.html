@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nanonet: Linux network emulator</title>
-  <meta name="description" content="Run a network of hosts, switches and links on one Linux machine. Set bandwidth, delay and loss, run your programs in it, and check the results from a shell, YAML, Rust or CI.">
+  <meta name="description" content="Run a network of hosts, switches and links on one Linux machine. Set bandwidth, delay and loss, run your programs in it, program its switches with OpenFlow, and check the results from a shell, YAML, Rust or CI.">
   <link rel="canonical" href="https://nanonet.dev/">
   <link rel="icon" href="assets/nanonet.svg" type="image/svg+xml">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -99,16 +99,32 @@
     .net .wire { stroke: var(--fg); stroke-width: 2; }
     .net .shaped { stroke: var(--accent); stroke-width: 3; }
     .net[data-state="down"] .shaped { stroke-dasharray: 5 9; }
+    .net .dot { fill: var(--accent); stroke: var(--accent); stroke-width: 2; }
+    .net .reply { fill: var(--bg); }
+    .net .lost { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
     .net text { fill: var(--fg); font-size: 15px; text-anchor: middle; }
     .net text.sub { fill: var(--muted); font-size: 13px; }
     .net text.cond { fill: var(--accent); font-weight: 600; }
-    .choice { display: grid; grid-template-columns: repeat(3, 1fr); border-block: 1px solid var(--line); }
-    .choice button { min-height: 2.75rem; padding: 0.4rem; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); font-size: 0.92rem; }
-    .choice button:first-child { border-left: 0; }
+    .choice { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; border-block: 1px solid var(--line); background: var(--line); }
+    .choice button { min-height: 2.75rem; padding: 0.4rem; border: 0; background: var(--bg); color: var(--muted); font-size: 0.92rem; }
     .choice [aria-pressed="true"] { background: var(--panel); color: var(--fg); font-weight: 600; }
     .net dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1.25rem; margin: 0; padding: 1rem; font-size: 0.92rem; }
     .net dt { color: var(--muted); }
-    .net dd { margin: 0; }
+    .net dd { margin: 0; overflow-wrap: anywhere; }
+    .motion { display: flex; align-items: baseline; gap: 1rem; padding: 0 1rem 0.75rem; }
+    .motion[hidden] { display: none; }
+    .motion span { flex: 1; }
+    .motion button { padding: 0.35rem 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+
+    .sdn { margin: 1.5rem 0 2.5rem; }
+    .sdn .view { display: grid; }
+    .sdn .flows { min-height: 12rem; padding: 0.75rem 1rem; }
+    .sdn .flows p { margin: 0.6rem 0 0; }
+    .sdn caption { color: var(--muted); font-size: 0.9rem; text-align: left; }
+    .sdn td, .sdn thead th { padding: 0.4rem 0.75rem 0.4rem 0; }
+    .sdn td { font: 0.84rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; transition: background-color 0.25s; }
+    .sdn tr.hit td { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+    .sdn #sdn-run { min-height: 3.2em; white-space: pre-line; }
 
     .use { display: grid; gap: 1rem; padding: 1.75rem 0; border-top: 1px solid var(--line); }
     .use:first-of-type { margin-top: 1rem; }
@@ -139,10 +155,13 @@
     @media (min-width: 860px) {
       .hero { grid-template-columns: 1fr 1fr; align-items: center; gap: 3.5rem; padding-block: 3.5rem 4.5rem; }
       .two { grid-template-columns: 5fr 6fr; }
+      .sdn .view { grid-template-columns: 1fr 1fr; align-items: center; }
+      .sdn .flows { border-left: 1px solid var(--line); }
       .two.even { grid-template-columns: 1fr 1fr; gap: 3rem; }
       .use { grid-template-columns: 5fr 12fr; gap: 2.5rem; }
     }
     @media (max-width: 520px) {
+      .choice { grid-template-columns: 1fr 1fr; }
       th, td { padding-right: 0.75rem; }
       .stack tr { display: block; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
       .stack th, .stack td { display: block; width: auto; padding: 0; border: 0; }
@@ -195,6 +214,7 @@
         <svg viewBox="0 0 420 135" role="img" aria-label="A laptop and a server connected through the switch s1. The link between the laptop and s1 is limited.">
           <line class="shaped" x1="110" y1="80" x2="185" y2="80"/>
           <line class="wire" x1="235" y1="80" x2="310" y2="80"/>
+          <g class="dots"></g>
           <rect class="node" x="12" y="50" width="98" height="60" rx="4"/>
           <rect class="node" x="185" y="56" width="50" height="48" rx="24"/>
           <rect class="node" x="310" y="50" width="98" height="60" rx="4"/>
@@ -206,14 +226,16 @@
         </svg>
         <div class="choice" role="group" aria-label="Condition of the link between laptop and s1">
           <button type="button" data-state="start" aria-pressed="true">As deployed</button>
-          <button type="button" data-state="slow" aria-pressed="false">Slow it down</button>
-          <button type="button" data-state="down" aria-pressed="false">Cut it</button>
+          <button type="button" data-state="slow" aria-pressed="false">Slow down</button>
+          <button type="button" data-state="loss" aria-pressed="false">Lose packets</button>
+          <button type="button" data-state="down" aria-pressed="false">Cut</button>
         </div>
         <dl aria-live="polite">
           <dt>Set with</dt><dd><code id="set">bw: 20, delay: 15ms</code></dd>
           <dt>Ping</dt><dd id="ping">30.2 ms round trip</dd>
           <dt>TCP</dt><dd id="tcp">18.9 Mbps, laptop to server</dd>
         </dl>
+        <div class="motion small" hidden><span>Dots are pings, circles are replies, 50 times slower than measured.</span><button type="button">Pause</button></div>
       </figure>
     </div>
 
@@ -254,6 +276,73 @@ links:
 <i>nanonet&gt;</i> <b>laptop bash</b>        <i># a shell inside the host</i>
 <i>nanonet&gt;</i> <b>exit</b>               <i># removes the network</i></code></pre>
           </figure>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="sdn">
+      <div class="wrap">
+        <h2 id="sdn">Program the switches</h2>
+        <p class="intro">
+          An Open vSwitch switch follows a table of OpenFlow flows: for each packet, the
+          matching flow with the highest priority decides what happens. Change the table by
+          hand, on a schedule in a <a href="https://github.com/nanonet-dev/nanonet/blob/main/examples/scenarios/openflow.yaml">scenario</a>,
+          or with an SDN controller.
+        </p>
+
+        <figure class="net sdn" id="sdn-net">
+          <div class="view">
+            <svg viewBox="0 0 420 135" role="img" aria-label="Host h1 on port 1 and host h2 on port 2 of the switch s1.">
+              <line class="wire" x1="110" y1="80" x2="185" y2="80"/>
+              <line class="wire" x1="235" y1="80" x2="310" y2="80"/>
+              <g class="dots"></g>
+              <rect class="node" x="12" y="50" width="98" height="60" rx="4"/>
+              <rect class="node" x="185" y="56" width="50" height="48" rx="24"/>
+              <rect class="node" x="310" y="50" width="98" height="60" rx="4"/>
+              <text x="61" y="85">h1</text><text x="210" y="85">s1</text><text x="359" y="85">h2</text>
+              <text class="sub" x="160" y="45">port 1</text><text class="sub" x="260" y="45">port 2</text>
+            </svg>
+            <div class="flows">
+              <table>
+                <caption>Flows in s1</caption>
+                <thead><tr><th scope="col">Priority</th><th scope="col">Match</th><th scope="col">Action</th></tr></thead>
+                <tbody id="flows"><tr><td>0</td><td>any</td><td>NORMAL</td></tr></tbody>
+              </table>
+              <p class="small" id="flow-note">Without a controller, a switch learns addresses by itself.</p>
+            </div>
+          </div>
+          <div class="choice" role="group" aria-label="Steps that change the flows in s1">
+            <button type="button" data-state="learn" aria-pressed="true">Default</button>
+            <button type="button" data-state="empty" aria-pressed="false">Delete flows</button>
+            <button type="button" data-state="forward" aria-pressed="false">Forward by port</button>
+            <button type="button" data-state="block" aria-pressed="false">Block h1</button>
+          </div>
+          <dl aria-live="polite">
+            <dt>Shell</dt><dd><code id="sdn-run">nothing to run</code></dd>
+            <dt>Ping</dt><dd id="sdn-ping">3 sent from h1, 3 answered</dd>
+          </dl>
+          <div class="motion small" hidden><span>A flow lights up when a packet uses it. Speed not to scale.</span><button type="button">Pause</button></div>
+        </figure>
+
+        <div class="use">
+          <div>
+            <h3>Connect a controller</h3>
+            <p>
+              Use one that is already running, or let nanonet start it with the network. Each
+              switch keeps the same datapath ID on every run, so your application can tell
+              them apart.
+            </p>
+            <p><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/cli.md#controller-specifications">Controller options</a></p>
+          </div>
+<pre tabindex="0"><code><i>$</i> <b>sudo nanonet up --topo linear,2 --switch ovs \
+    --controller remote,ip=127.0.0.1,port=6653 --test pingall</b>
+*** waiting for switches to connect to their controller
+*** Ping: testing all host pairs
+*** Results: 1/1 passed
+
+<i># Or let nanonet start your controller</i>
+<i>$</i> <b>sudo nanonet up --topo linear,2 --switch ovs \
+    --controller 'cmd=./my-controller,ip=127.0.0.1,port=6653'</b></code></pre>
         </div>
       </div>
     </section>
@@ -426,20 +515,152 @@ fn main() -&gt; nanonet::Result&lt;()&gt; {
   <script>
     const $ = (id) => document.getElementById(id);
 
-    // Results of a real run of the topology on this page.
-    const states = {
-      start: { cond: '20 Mbps, 15 ms', set: 'bw: 20, delay: 15ms', ping: '30.2 ms round trip', tcp: '18.9 Mbps, laptop to server' },
-      slow: { cond: '5 Mbps, 40 ms', set: 'link laptop s1 bw=5,delay=40ms', ping: '80.3 ms round trip', tcp: '4.7 Mbps, laptop to server' },
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+    // Send pings from the left node to the right one and back. `plan` returns
+    // the time per leg in ms (left link, switch, right link), and what to do
+    // with a packet at the switch; or null to send nothing.
+    function animate(figure, plan) {
+      const layer = figure.querySelector('.dots');
+      const bar = figure.querySelector('.motion');
+      const toggle = bar.querySelector('button');
+      const stops = [110, 185, 235, 310];
+      let packets = [], since = Infinity, last = 0, frame = 0, visible = false, paused = false;
+
+      function shape(name, attributes) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+        for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+        layer.append(node);
+        return node;
+      }
+      function lose(packet, x) {
+        packet.node.remove();
+        packet.node = shape('path', { class: 'lost', d: `M${x - 5} 75l10 10m0-10l-10 10` });
+        packet.fade = 700;
+      }
+      function advance(packet, time, now) {
+        if (packet.fade !== undefined) {
+          packet.fade -= time;
+          packet.node.setAttribute('opacity', Math.max(0, packet.fade / 700));
+          return packet.fade > 0 || packet.node.remove();
+        }
+        packet.at += time;
+        for (;;) {
+          const leg = packet.reply ? 2 - packet.leg : packet.leg;
+          const length = now.legs[leg];
+          const part = Math.min(1, packet.at / length);
+          const [from, to] = packet.reply ? [stops[leg + 1], stops[leg]] : [stops[leg], stops[leg + 1]];
+          const x = from + (to - from) * part;
+          if (leg === 0 && packet.unlucky && part >= 0.5) return lose(packet, x), true;
+          packet.node.setAttribute('cx', x);
+          if (part < 1) return true;
+          packet.at -= length;
+          packet.leg += 1;
+          if (packet.leg === 1 && now.atSwitch?.(packet.reply) === false) return lose(packet, x - 8), true;
+          if (packet.leg === 3) {
+            if (packet.reply) return packet.node.remove();
+            Object.assign(packet, { reply: true, leg: 0, unlucky: Math.random() < (now.loss ?? 0) });
+            packet.node.classList.add('reply');
+          }
+        }
+      }
+      function tick(time) {
+        const elapsed = Math.min(50, time - last);
+        last = time;
+        const now = plan();
+        since += elapsed;
+        if (now && since > 650) {
+          since = 0;
+          packets.push({ node: shape('circle', { class: 'dot', r: 5, cx: stops[0], cy: 80 }), leg: 0, at: 0, reply: false, unlucky: Math.random() < (now.loss ?? 0) });
+        }
+        packets = packets.filter((packet) => advance(packet, elapsed, now));
+        frame = requestAnimationFrame(tick);
+      }
+      function update() {
+        cancelAnimationFrame(frame);
+        bar.hidden = reduced.matches;
+        if (reduced.matches) clear();
+        if (reduced.matches || paused || !visible) return;
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
+      }
+      function clear() {
+        layer.replaceChildren();
+        packets = [];
+        since = Infinity;
+      }
+      toggle.addEventListener('click', () => {
+        paused = !paused;
+        toggle.textContent = paused ? 'Play' : 'Pause';
+        update();
+      });
+      reduced.addEventListener('change', update);
+      new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; update(); }).observe(figure);
+      update();
+      return clear;
+    }
+
+    function choose(figure, change) {
+      const buttons = figure.querySelectorAll('.choice button');
+      for (const button of buttons) {
+        button.addEventListener('click', () => {
+          for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+          figure.dataset.state = button.dataset.state;
+          change(button.dataset.state);
+        });
+      }
+    }
+
+    // Every result below comes from a real run.
+    const links = {
+      start: { rtt: 30.2, cond: '20 Mbps, 15 ms', set: 'bw: 20, delay: 15ms', ping: '30.2 ms round trip', tcp: '18.9 Mbps, laptop to server' },
+      slow: { rtt: 80.3, cond: '5 Mbps, 40 ms', set: 'link laptop s1 bw=5,delay=40ms', ping: '80.3 ms round trip', tcp: '4.7 Mbps, laptop to server' },
+      loss: { rtt: 30.3, loss: 0.2, cond: '20% loss each way', set: 'link laptop s1 bw=20,delay=15ms,loss=20', ping: '126 of 200 answered', tcp: '0.4 Mbps, laptop to server' },
       down: { cond: 'down', set: 'link laptop s1 down', ping: 'Network is unreachable', tcp: 'No connection' },
     };
-    const choices = document.querySelectorAll('.choice button');
-    for (const button of choices) {
-      button.addEventListener('click', () => {
-        for (const other of choices) other.setAttribute('aria-pressed', String(other === button));
-        $('net').dataset.state = button.dataset.state;
-        for (const [id, text] of Object.entries(states[button.dataset.state])) $(id).textContent = text;
-      });
-    }
+    let link = links.start;
+    const clearLink = animate($('net'), () => {
+      if (!link.rtt) return null;
+      const oneWay = link.rtt * 50 / 2;
+      return { legs: [oneWay - 200, 60, 140], loss: link.loss };
+    });
+    choose($('net'), (state) => {
+      link = links[state];
+      for (const id of ['cond', 'set', 'ping', 'tcp']) $(id).textContent = link[id];
+      clearLink();
+    });
+
+    const forward = [['10', 'in_port=1', 'output:2'], ['10', 'in_port=2', 'output:1']];
+    // `use` is the flow that pings and their replies match.
+    const tables = {
+      learn: { flows: [['0', 'any', 'NORMAL']], use: [0, 0], run: 'nothing to run', passed: 3, note: 'Without a controller, a switch learns addresses by itself.' },
+      empty: { flows: [], use: [], run: 'dpctl del-flows s1', passed: 0, note: 'No flow matches, so the switch drops everything.' },
+      forward: { flows: forward, use: [0, 1], run: 'dpctl add-flow s1 priority=10,in_port=1,actions=output:2\ndpctl add-flow s1 priority=10,in_port=2,actions=output:1', passed: 3, note: 'One flow for each direction.' },
+      block: { flows: [['100', 'in_port=1', 'drop'], ...forward], use: [0], run: 'dpctl add-flow s1 priority=100,in_port=1,actions=drop', passed: 0, note: 'The new flow has a higher priority than the one that forwards.' },
+    };
+    let table = tables.learn;
+    const clearTable = animate($('sdn-net'), () => ({
+      legs: [700, 250, 700],
+      atSwitch(reply) {
+        const index = table.use[Number(reply)];
+        const row = $('flows').rows[index];
+        row?.classList.add('hit');
+        setTimeout(() => row?.classList.remove('hit'), 250);
+        return index !== undefined && table.flows[index][2] !== 'drop';
+      },
+    }));
+    choose($('sdn-net'), (state) => {
+      table = tables[state];
+      $('flows').replaceChildren(...table.flows.map((flow) => {
+        const row = document.createElement('tr');
+        for (const value of flow) row.insertCell().textContent = value;
+        return row;
+      }));
+      $('flow-note').textContent = table.note;
+      $('sdn-run').textContent = table.run;
+      $('sdn-ping').textContent = `3 sent from h1, ${table.passed} answered`;
+      clearTable();
+    });
 
     const methods = {
       'tab-script': {
