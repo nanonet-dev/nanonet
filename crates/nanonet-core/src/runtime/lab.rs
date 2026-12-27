@@ -110,7 +110,7 @@ fn sanitize_component(name: &str) -> String {
     }
 }
 
-fn fnv1a32(bytes: &[u8]) -> u32 {
+pub(super) fn fnv1a32(bytes: &[u8]) -> u32 {
     let mut hash = 2_166_136_261u32;
     for byte in bytes {
         hash ^= u32::from(*byte);

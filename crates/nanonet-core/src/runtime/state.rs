@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
+use super::lab::fnv1a32;
 use super::namespace::Namespace;
 use super::netlink::Netlink;
 
@@ -73,12 +74,22 @@ pub fn run_dir() -> PathBuf {
 pub fn save(state: &State) -> Result<PathBuf> {
     let dir = run_dir();
     std::fs::create_dir_all(&dir)?;
-    let filename = format!("{}-{}.json", sanitize(&state.name), state.pid);
-    let path = dir.join(filename);
+    let path = dir.join(file_name(state));
     let data = serde_json::to_vec_pretty(state)
         .map_err(|e| Error::Config(format!("failed to serialize state: {e}")))?;
     std::fs::write(&path, data)?;
     Ok(path)
+}
+
+/// One process can run several labs with the same name, so the name includes a
+/// hash of the namespace directory, which is unique to each lab.
+fn file_name(state: &State) -> String {
+    format!(
+        "{}-{}-{:08x}.json",
+        sanitize(&state.name),
+        state.pid,
+        fnv1a32(state.netns_dir.as_bytes())
+    )
 }
 
 pub fn remove(path: &Path) -> Result<()> {

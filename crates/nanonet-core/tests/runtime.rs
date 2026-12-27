@@ -108,6 +108,36 @@ fn concurrent_labs_with_same_node_names_are_isolated() {
 
 #[test]
 #[ignore]
+fn labs_with_the_same_name_can_be_cleaned_separately() {
+    use nanonet::runtime::state;
+
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let first = Runtime::deploy(small_topology("same-name")).unwrap();
+    let second = Runtime::deploy(small_topology("same-name")).unwrap();
+    assert_eq!(state::list().unwrap().len(), 2);
+
+    // Removing one lab must leave the other's state for `nanonet clean`.
+    drop(first);
+    let states = state::list().unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(
+        states[0].state.bridges,
+        [second.switch("t1s1").unwrap().kernel_name()]
+    );
+
+    // Clean up as after a crash, without running the lab's own teardown.
+    std::mem::forget(second);
+    assert_eq!(state::cleanup(&states[0].state), Vec::<String>::new());
+    assert_eq!(fs::read_dir(root.join("netns")).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
 fn node_names_resolve_inside_hosts() {
     let root = temp_root();
     unsafe {
