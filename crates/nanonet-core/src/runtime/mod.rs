@@ -383,6 +383,11 @@ impl Runtime {
             Ok(())
         })?;
         self.configure_static_arp()?;
+        // Held until the state below is saved, so that other NAT labs see it.
+        let _nat_lock = match self.topology.nat() {
+            true => Some(state::lock()?),
+            false => None,
+        };
         if self.topology.nat() {
             let nat_host = self
                 .host("nat0")

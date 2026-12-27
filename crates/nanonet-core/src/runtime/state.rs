@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,7 @@ use super::netlink::Netlink;
 
 const DEFAULT_RUN_DIR: &str = "/run/nanonet";
 const STATE_VERSION: u32 = 1;
+const IP_FORWARD: &str = "/proc/sys/net/ipv4/ip_forward";
 
 /// Small on-disk record used to recover from crashes.
 ///
@@ -31,8 +34,14 @@ pub struct State {
     pub ovs_bridges: Vec<String>,
     #[serde(default)]
     pub nat_root_iface: Option<String>,
+    /// Value of `ip_forward` before any running NAT lab changed it. Set while
+    /// this lab needs forwarding.
     #[serde(default)]
     pub previous_ip_forward: Option<String>,
+    /// Inode of the network namespace the lab was deployed from. Rootless labs
+    /// share a run directory but not a network namespace.
+    #[serde(default)]
+    pub root_netns: Option<u64>,
     /// Cgroup holding the lab's CPU-limited hosts.
     #[serde(default)]
     pub cgroup: Option<PathBuf>,
@@ -53,6 +62,7 @@ impl State {
             ovs_bridges: Vec::new(),
             nat_root_iface: None,
             previous_ip_forward: None,
+            root_netns: current_netns(),
             cgroup: None,
             links,
         }
@@ -75,10 +85,84 @@ pub fn save(state: &State) -> Result<PathBuf> {
     let dir = run_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(file_name(state));
+    write(&path, state)?;
+    Ok(path)
+}
+
+/// Replace the file in one step, so other processes never read half of it.
+fn write(path: &Path, state: &State) -> Result<()> {
     let data = serde_json::to_vec_pretty(state)
         .map_err(|e| Error::Config(format!("failed to serialize state: {e}")))?;
-    std::fs::write(&path, data)?;
-    Ok(path)
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, data)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+/// Lock for the settings that NAT labs share, held until the file is dropped.
+/// It locks the run directory itself, which leaves no lock file behind.
+pub(super) fn lock() -> Result<File> {
+    let dir = run_dir();
+    std::fs::create_dir_all(&dir)?;
+    let file = File::open(dir)?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn current_netns() -> Option<u64> {
+    std::fs::metadata("/proc/thread-self/ns/net")
+        .ok()
+        .map(|metadata| metadata.ino())
+}
+
+impl State {
+    /// Whether the lab was deployed from the current network namespace. State
+    /// files from 0.1.6 and earlier do not record it.
+    fn in_current_netns(&self) -> bool {
+        self.root_netns.is_none() || self.root_netns == current_netns()
+    }
+}
+
+/// Labs in this network namespace that need IP forwarding.
+fn forwarding_labs() -> Vec<StateFile> {
+    let mut labs = list().unwrap_or_else(|e| {
+        tracing::warn!("cannot read the state of other labs: {e}");
+        Vec::new()
+    });
+    labs.retain(|lab| lab.state.previous_ip_forward.is_some() && lab.state.in_current_netns());
+    labs
+}
+
+/// Enable IP forwarding and return the value to restore once no lab needs it.
+/// The caller holds [`lock`] until it has saved that value in its state file.
+pub(super) fn enable_ip_forward() -> Result<Option<String>> {
+    let previous = forwarding_labs()
+        .into_iter()
+        .find_map(|lab| lab.state.previous_ip_forward)
+        .or_else(|| std::fs::read_to_string(IP_FORWARD).ok());
+    std::fs::write(IP_FORWARD, "1")?;
+    Ok(previous)
+}
+
+/// Stop needing IP forwarding for the lab in `netns_dir`, and restore the
+/// previous value if no other lab needs it.
+pub(super) fn release_ip_forward(netns_dir: &str, previous: &str) -> Result<()> {
+    let _lock = lock()
+        .inspect_err(|e| tracing::warn!("cannot lock the run directory: {e}"))
+        .ok();
+    let mut needed = false;
+    for mut lab in forwarding_labs() {
+        if lab.state.netns_dir == netns_dir {
+            lab.state.previous_ip_forward = None;
+            write(&lab.path, &lab.state)?;
+        } else {
+            needed = true;
+        }
+    }
+    if !needed {
+        std::fs::write(IP_FORWARD, previous)?;
+    }
+    Ok(())
 }
 
 /// One process can run several labs with the same name, so the name includes a
@@ -182,7 +266,8 @@ pub fn cleanup(state: &State) -> Vec<String> {
         errors.push(format!("NAT interface '{iface}': {e}"));
     }
     if let Some(previous) = &state.previous_ip_forward
-        && let Err(e) = std::fs::write("/proc/sys/net/ipv4/ip_forward", previous)
+        && state.in_current_netns()
+        && let Err(e) = release_ip_forward(&state.netns_dir, previous)
     {
         errors.push(format!("restoring ip_forward: {e}"));
     }

@@ -126,8 +126,9 @@ controller rows. Settings map to columns:
 ### NAT
 
 `nat0` is a host connected to the first switch and, through an extra veth pair, to the
-root namespace. nanonet adds a route to the topology's network, enables IP forwarding
-and restores its previous value on teardown. Routing needs no other tools; only
+root namespace. That pair uses the first free /30 in `169.254.0.0/17`. nanonet adds a
+route to the topology's network and enables IP forwarding, and restores its previous
+value when the last lab with NAT is removed. Routing needs no other tools; only
 masquerading, which gives Internet access, uses `iptables` or `nft`.
 
 ### CPU limits

@@ -38,9 +38,11 @@ deployment gets:
 Interfaces inside hosts keep their plain names (`h1-eth0`). Prefixed names that
 would exceed Linux's 15-character limit are replaced with a hash.
 
-Two things are not isolated:
+Some things are not isolated:
 
 - `nanonet exec h1` finds hosts by name only. If several running labs have an
   `h1`, it uses one of them.
 - Labs that share an OpenFlow controller need different
   [datapath IDs](cli.md#datapath-ids).
+- Labs with NAT need different networks: set `ipbase` in the topology or pass
+  `--ipbase`.

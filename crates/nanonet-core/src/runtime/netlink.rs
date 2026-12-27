@@ -9,6 +9,7 @@ use rtnetlink::packet_core::{
     DefaultNla, NLM_F_ACK, NLM_F_CREATE, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
 use rtnetlink::packet_route::RouteNetlinkMessage;
+use rtnetlink::packet_route::address::AddressAttribute;
 use rtnetlink::packet_route::tc::{TcAttribute, TcHandle, TcMessage};
 use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVeth, RouteMessageBuilder};
 
@@ -219,6 +220,28 @@ impl Netlink {
                 .execute()
                 .await?;
             Ok(())
+        })
+    }
+
+    /// Addresses of every interface in the namespace.
+    pub fn addresses(&self) -> Result<Vec<IpAddr>> {
+        let handle = self.handle();
+        self.block_on(async move {
+            let mut messages = handle.address().get().execute();
+            let mut addresses = Vec::new();
+            while let Some(message) = messages.try_next().await? {
+                // `Local` is this end and `Address` can be the peer's; they
+                // only differ on point-to-point interfaces.
+                addresses.extend(message.attributes.iter().filter_map(
+                    |attribute| match attribute {
+                        AddressAttribute::Local(address) | AddressAttribute::Address(address) => {
+                            Some(*address)
+                        }
+                        _ => None,
+                    },
+                ));
+            }
+            Ok(addresses)
         })
     }
 

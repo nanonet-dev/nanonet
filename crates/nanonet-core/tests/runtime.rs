@@ -360,6 +360,69 @@ fn nat_gateway_routes_to_root_and_restores_forwarding() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+#[ignore]
+fn nat_labs_can_run_side_by_side() {
+    use nanonet::runtime::state;
+
+    const IP_FORWARD: &str = "/proc/sys/net/ipv4/ip_forward";
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let deploy = |name: &str, ipbase: &str| {
+        let topology = Topology::new()
+            .with_name(name)
+            .with_ipbase(ipbase)
+            .add_host_auto("h1", 24)
+            .add_switch("s1", SwitchType::LinuxBridge)
+            .connect("h1", "s1")
+            .with_nat(true)
+            .build()
+            .unwrap();
+        Runtime::deploy(topology)
+    };
+    let forwarding = || fs::read_to_string(IP_FORWARD).unwrap().trim().to_string();
+    // From the root namespace, so that it needs the right route to the lab.
+    let reachable = |runtime: &Runtime| {
+        let address = runtime.host("h1").unwrap().ip().unwrap().to_string();
+        std::process::Command::new("ping")
+            .args(["-c", "1", "-W", "1", &address])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let original = forwarding();
+    fs::write(IP_FORWARD, "0").unwrap();
+
+    let first = deploy("nat-first", "10.58.0.0/24").unwrap();
+    let second = deploy("nat-second", "10.59.0.0/24").unwrap();
+    let error = deploy("nat-conflict", "10.58.0.0/24").err().unwrap();
+    assert!(error.to_string().contains("another ipbase"), "{error}");
+    assert!(reachable(&first));
+    assert!(reachable(&second));
+    drop(first);
+    assert_eq!(forwarding(), "1", "the second lab still needs forwarding");
+    assert!(reachable(&second));
+    drop(second);
+    assert_eq!(forwarding(), "0");
+
+    // A crashed lab keeps forwarding on until it is cleaned.
+    let crashed = deploy("nat-crashed", "10.58.0.0/24").unwrap();
+    let running = deploy("nat-running", "10.59.0.0/24").unwrap();
+    std::mem::forget(crashed);
+    drop(running);
+    let states = state::list().unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(state::cleanup(&states[0].state), Vec::<String>::new());
+    assert_eq!(forwarding(), "0");
+
+    fs::write(IP_FORWARD, original).unwrap();
+    let _ = fs::remove_dir_all(root);
+}
+
 fn two_host_link(name: &str, params: LinkParams, reverse: Option<LinkParams>) -> Topology {
     let topology = Topology::new()
         .with_name(name)
