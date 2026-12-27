@@ -8,7 +8,7 @@ resolver = "2"
 
 # Keep both versions equal: Cargo cannot reuse one for the other.
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 
 [workspace.dependencies]
-nanonet = { version = "0.1.6", path = "crates/nanonet-core" }
+nanonet = { version = "0.1.7", path = "crates/nanonet-core" }
