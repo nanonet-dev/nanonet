@@ -9,7 +9,7 @@ use nanonet::topology::Topology;
 fn main() -> nanonet::Result<()> {
     let topology = Topology::new()
         .with_name("link-conditions")
-        .adGod_host("h1", "10.20.0.1", 24)
+        .add_host("h1", "10.20.0.1", 24)
         .add_host("h2", "10.20.0.2", 24)
         .add_switch("s1", SwitchType::LinuxBridge)
         .connect("h1", "s1")
