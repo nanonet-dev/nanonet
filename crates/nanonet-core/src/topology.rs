@@ -723,6 +723,7 @@ impl Topology {
         self.assign_nat()?;
         self.validate_interface_names()?;
         self.validate_switch_controllers()?;
+        self.validate_link_vlans()?;
         self.assign_dpids()?;
 
         let mut seen = HashSet::new();
@@ -771,6 +772,37 @@ impl Topology {
                      (set 'switch_type: OpenvSwitch' or use '--switch ovs')",
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// VLAN settings apply to the switch port of a host/switch link, and only
+    /// Open vSwitch supports them.
+    fn validate_link_vlans(&self) -> Result<()> {
+        for link in &self.links {
+            if link.vlan_tag().is_none() && link.vlan_trunks().is_empty() {
+                continue;
+            }
+            let switch = |name: &str| self.switches.iter().find(|s| s.name() == name);
+            let message = match (switch(link.node_a()), switch(link.node_b())) {
+                (Some(_), Some(_)) => {
+                    "VLAN settings need a link between a host and a switch; links between \
+                     Open vSwitch switches carry all VLANs without them"
+                }
+                (None, None) => "VLAN settings need an Open vSwitch switch on one end",
+                (Some(switch), None) | (None, Some(switch))
+                    if *switch.switch_type() == SwitchType::LinuxBridge =>
+                {
+                    "VLAN settings need an Open vSwitch switch \
+                     (set 'switch_type: OpenvSwitch' or use '--switch ovs')"
+                }
+                _ => continue,
+            };
+            return Err(Error::Topology(format!(
+                "link {} <-> {}: {message}",
+                link.node_a(),
+                link.node_b()
+            )));
         }
         Ok(())
     }
@@ -1982,6 +2014,29 @@ links:
             .unwrap_err()
             .to_string();
         assert!(error.contains("vlan tag"), "{error}");
+    }
+
+    #[test]
+    fn build_rejects_vlan_on_unsupported_links() {
+        for (a, b, expected) in [
+            ("s1", "s2", "between a host and a switch"),
+            ("h1", "h2", "on one end"),
+            ("h1", "br1", "switch_type: OpenvSwitch"),
+            ("br1", "h1", "switch_type: OpenvSwitch"),
+        ] {
+            for (tag, trunks) in [(Some(10), &[][..]), (None, &[10, 20][..])] {
+                let mut topology = Topology::new()
+                    .add_host("h1", "10.9.0.1", 24)
+                    .add_host("h2", "10.9.0.2", 24)
+                    .add_switch("s1", SwitchType::OpenvSwitch { controller: None })
+                    .add_switch("s2", SwitchType::OpenvSwitch { controller: None })
+                    .add_switch("br1", SwitchType::LinuxBridge)
+                    .connect(a, b);
+                assert!(topology.set_link_vlan(a, b, tag, trunks));
+                let error = topology.build().unwrap_err().to_string();
+                assert!(error.contains(expected), "{a} <-> {b}: {error}");
+            }
+        }
     }
 
     #[test]

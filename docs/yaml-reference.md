@@ -131,8 +131,9 @@ round-trip time. Fields in `reverse` replace them from `node_b` to `node_a`. See
 
 ### VLANs and forwarding
 
-- `vlan` and `vlan_trunks` apply to the OVS switch endpoint of a link. They
-  require an `OpenvSwitch` switch; Linux bridges reject them.
+- `vlan` and `vlan_trunks` apply to the switch port of a link between a host and
+  an `OpenvSwitch` switch. On any other link they are an error.
+- Links between `OpenvSwitch` switches carry all VLANs, tagged.
 - `forwarding: true` writes `net.ipv4.ip_forward=1` and IPv6 `all.forwarding=1`
   inside the host namespace.
 
