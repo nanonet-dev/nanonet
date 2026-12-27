@@ -885,8 +885,6 @@ impl Runtime {
 
     /// Reproducibility metadata for this deployment.
     pub fn metadata(&self) -> ExperimentMetadata {
-        let description = format!("{:?}", self.topology);
-        let hash = fnv1a64(description.as_bytes());
         ExperimentMetadata {
             nanonet_version: env!("CARGO_PKG_VERSION").to_string(),
             kernel_release: std::fs::read_to_string("/proc/sys/kernel/osrelease")
@@ -895,7 +893,7 @@ impl Runtime {
             timestamp_unix: unix_timestamp(),
             pid: std::process::id(),
             topology: self.topology.name().to_string(),
-            topology_hash: format!("{hash:016x}"),
+            topology_hash: topology_hash(&self.topology),
             nat: self.topology.nat(),
             static_arp: self.topology.static_arp(),
             hosts: self.hosts.len(),
@@ -1084,6 +1082,11 @@ fn unix_timestamp() -> u64 {
         .unwrap_or(0)
 }
 
+/// Hash that is the same for every deployment of the same topology.
+fn topology_hash(topology: &Topology) -> String {
+    format!("{:016x}", fnv1a64(format!("{topology:?}").as_bytes()))
+}
+
 fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash = 14_695_981_039_346_656_037u64;
     for byte in bytes {
@@ -1154,4 +1157,23 @@ fn parse_iperf_mbps(output: &str) -> Option<f64> {
         }
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topology_hash_depends_only_on_the_topology() {
+        let hash = |hosts: usize| {
+            let mut topology = Topology::new().add_switch("s1", SwitchType::LinuxBridge);
+            for host in 1..=hosts {
+                let name = format!("h{host}");
+                topology = topology.add_host_auto(&name, 24).connect(&name, "s1");
+            }
+            topology_hash(&topology.build().unwrap())
+        };
+        assert_eq!(hash(8), hash(8));
+        assert_ne!(hash(8), hash(9));
+    }
 }

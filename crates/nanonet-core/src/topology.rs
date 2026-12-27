@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
@@ -28,7 +28,8 @@ pub struct Topology {
     hosts: Vec<HostConfig>,
     switches: Vec<SwitchConfig>,
     links: Vec<LinkConfig>,
-    node_names: HashSet<String>,
+    /// Ordered, because the topology hash covers it.
+    node_names: BTreeSet<String>,
     ipbase: Ipv4Net,
     ipbase6: Option<Ipv6Net>,
     mac_policy: MacPolicy,
@@ -52,7 +53,7 @@ impl Topology {
             hosts: Vec::new(),
             switches: Vec::new(),
             links: Vec::new(),
-            node_names: HashSet::new(),
+            node_names: BTreeSet::new(),
             ipbase: "10.0.0.0/8".parse().expect("default ipbase is valid"),
             ipbase6: None,
             mac_policy: MacPolicy::Hashed,
