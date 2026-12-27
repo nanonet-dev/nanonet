@@ -132,13 +132,12 @@
     .use p { color: var(--muted); }
     .use p:last-child { margin: 0; }
 
-    .scroll { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; }
     th, td { padding: 0.6rem 1.25rem 0.6rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
     thead th { color: var(--muted); font-size: 0.9rem; font-weight: 500; }
     tbody th { width: 10rem; font-weight: 600; }
     ul { margin: 0; padding-left: 1.1rem; }
-    li { margin-bottom: 0.45rem; }
+    li { margin-bottom: 0.45rem; break-inside: avoid; }
 
     .docs { display: grid; gap: 1.75rem; margin-top: 1.5rem; }
     .docs ul { padding: 0; list-style: none; }
@@ -157,7 +156,7 @@
       .two { grid-template-columns: 5fr 6fr; }
       .sdn .view { grid-template-columns: 1fr 1fr; align-items: center; }
       .sdn .flows { border-left: 1px solid var(--line); }
-      .two.even { grid-template-columns: 1fr 1fr; gap: 3rem; }
+      .needs { columns: 2; column-gap: 3rem; }
       .use { grid-template-columns: 5fr 12fr; gap: 2.5rem; }
     }
     @media (max-width: 520px) {
@@ -438,36 +437,15 @@ fn main() -&gt; nanonet::Result&lt;()&gt; {
     </section>
 
     <section aria-labelledby="requirements">
-      <div class="wrap two even">
-        <div>
-          <h2 id="requirements">Before you install</h2>
-          <ul>
-            <li><b>Linux only.</b> Mainstream distributions have the kernel features it needs. <code>nanonet doctor</code> checks your machine.</li>
-            <li><b>Root to deploy</b>, or <code>--rootless</code> where the system allows unprivileged user namespaces. <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/operations.md#rootless-mode">Rootless limits</a></li>
-            <li><b>Some features use other tools:</b> <code>iperf</code> for throughput, <code>tcpdump</code> for captures, <code>iptables</code> or <code>nft</code> for Internet access, and Open vSwitch.</li>
-            <li><b>Hosts are not a sandbox.</b> They have their own network, but share your files, users and processes.</li>
-            <li><b>Results depend on your machine.</b> A busy CPU changes them, so leave a margin in checks. <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/measurement.md#accuracy">Accuracy</a></li>
-          </ul>
-        </div>
-        <div>
-          <h2 id="mininet">If you know Mininet</h2>
-          <p>
-            The model is the same, and so are many shell commands. Topologies are YAML or Rust
-            instead of Python, and switches are Linux bridges unless you choose Open vSwitch.
-          </p>
-          <div class="scroll">
-            <table>
-              <thead><tr><th scope="col">Mininet</th><th scope="col">nanonet</th></tr></thead>
-              <tbody>
-                <tr><td><code>mn --topo tree,2,2</code></td><td><code>nanonet up --topo tree,2,2</code></td></tr>
-                <tr><td><code>mn --custom topo.py</code></td><td><code>nanonet up topology.yaml</code></td></tr>
-                <tr><td><code>h1.cmd('...')</code></td><td><code>host.output_shell("...")</code></td></tr>
-                <tr><td><code>mn -c</code></td><td><code>nanonet clean</code></td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="small" style="margin-top: 1rem"><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/compatibility.md">Full comparison, and what is missing</a></p>
-        </div>
+      <div class="wrap">
+        <h2 id="requirements">Before you install</h2>
+        <ul class="needs">
+          <li><b>Linux only.</b> Mainstream distributions have the kernel features it needs. <code>nanonet doctor</code> checks your machine.</li>
+          <li><b>Root to deploy</b>, or <code>--rootless</code> where the system allows unprivileged user namespaces. <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/operations.md#rootless-mode">Rootless limits</a></li>
+          <li><b>Some features use other tools:</b> <code>iperf</code> for throughput, <code>tcpdump</code> for captures, <code>iptables</code> or <code>nft</code> for Internet access, and Open vSwitch.</li>
+          <li><b>Hosts are not a sandbox.</b> They have their own network, but share your files, users and processes.</li>
+          <li><b>Results depend on your machine.</b> A busy CPU changes them, so leave a margin in checks. <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/measurement.md#accuracy">Accuracy</a></li>
+        </ul>
       </div>
     </section>
 
