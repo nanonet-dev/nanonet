@@ -46,6 +46,9 @@ pub struct State {
     #[serde(default)]
     pub cgroup: Option<PathBuf>,
     pub links: Vec<String>,
+    /// Start of the name of every interface the lab has in the root namespace.
+    #[serde(default)]
+    pub interface_prefix: Option<String>,
 }
 
 impl State {
@@ -65,6 +68,7 @@ impl State {
             root_netns: current_netns(),
             cgroup: None,
             links,
+            interface_prefix: None,
         }
     }
 }
@@ -299,7 +303,32 @@ pub fn cleanup(state: &State) -> Vec<String> {
         }
     }
 
+    // Whatever is left, such as links between switches: deleting a bridge
+    // does not delete its ports.
+    if let Some(prefix) = &state.interface_prefix
+        && let Err(e) = delete_interfaces(prefix, &mut errors)
+    {
+        errors.push(format!("listing interfaces: {e}"));
+    }
+
     errors
+}
+
+fn delete_interfaces(prefix: &str, errors: &mut Vec<String>) -> Result<()> {
+    let netlink = Netlink::root()?;
+    for name in netlink.link_names()? {
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        // An interface can disappear by itself while the kernel destroys the
+        // namespace of its other end.
+        if let Err(e) = netlink.delete_link_by_name(&name)
+            && !matches!(netlink.link_index(&name), Ok(None))
+        {
+            errors.push(format!("interface '{name}': {e}"));
+        }
+    }
+    Ok(())
 }
 
 fn sanitize(name: &str) -> String {

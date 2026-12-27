@@ -10,6 +10,7 @@ use rtnetlink::packet_core::{
 };
 use rtnetlink::packet_route::RouteNetlinkMessage;
 use rtnetlink::packet_route::address::AddressAttribute;
+use rtnetlink::packet_route::link::LinkAttribute;
 use rtnetlink::packet_route::tc::{TcAttribute, TcHandle, TcMessage};
 use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVeth, RouteMessageBuilder};
 
@@ -99,6 +100,24 @@ impl Netlink {
                 }
                 Err(error) => Err(error.into()),
             }
+        })
+    }
+
+    /// Names of every interface in the namespace.
+    pub fn link_names(&self) -> Result<Vec<String>> {
+        let handle = self.handle();
+        self.block_on(async move {
+            let mut messages = handle.link().get().execute();
+            let mut names = Vec::new();
+            while let Some(message) = messages.try_next().await? {
+                names.extend(message.attributes.into_iter().find_map(
+                    |attribute| match attribute {
+                        LinkAttribute::IfName(name) => Some(name),
+                        _ => None,
+                    },
+                ));
+            }
+            Ok(names)
         })
     }
 

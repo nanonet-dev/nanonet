@@ -159,6 +159,7 @@ impl Runtime {
         );
         provisional.netns_dir = scope.netns_dir().display().to_string();
         provisional.cgroup = self.cgroup.clone();
+        provisional.interface_prefix = Some(scope.prefix().to_string());
         provisional.ovs_bridges = switch_configs
             .iter()
             .filter(|s| matches!(s.switch_type(), SwitchType::OpenvSwitch { .. }))
@@ -413,6 +414,7 @@ impl Runtime {
         );
         state.netns_dir = scope.netns_dir().display().to_string();
         state.cgroup = self.cgroup.clone();
+        state.interface_prefix = Some(scope.prefix().to_string());
         state.ovs_bridges = self
             .bridges
             .iter()

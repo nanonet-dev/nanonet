@@ -138,6 +138,51 @@ fn labs_with_the_same_name_can_be_cleaned_separately() {
 
 #[test]
 #[ignore]
+fn cleaning_a_crashed_lab_removes_links_between_switches() {
+    use nanonet::runtime::state;
+
+    let root = temp_root();
+    unsafe {
+        std::env::set_var("NANONET_NETNS_DIR", root.join("netns"));
+        std::env::set_var("NANONET_RUN_DIR", root.join("run"));
+    }
+    let topology = Topology::new()
+        .with_name("crashed-switches")
+        .add_host("h1", "10.62.0.1", 24)
+        .add_switch("s1", SwitchType::LinuxBridge)
+        .add_switch("s2", SwitchType::LinuxBridge)
+        .connect("h1", "s1")
+        .connect("s1", "s2")
+        .build()
+        .unwrap();
+    let runtime = Runtime::deploy(topology).unwrap();
+    let states = state::list().unwrap();
+    assert_eq!(states.len(), 1);
+    let bridge = runtime.switch("s1").unwrap().kernel_name();
+    let prefix = bridge.strip_suffix("s1").unwrap().to_string();
+    let interfaces = || {
+        let output = std::process::Command::new("ip")
+            .args(["-o", "link"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains(&prefix))
+            .count()
+    };
+    // Two bridges, both ends of s1-s2 and the switch end of h1-s1.
+    assert_eq!(interfaces(), 5);
+
+    // Clean up as after a crash, without running the lab's own teardown.
+    std::mem::forget(runtime);
+    assert_eq!(state::cleanup(&states[0].state), Vec::<String>::new());
+    assert_eq!(interfaces(), 0);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore]
 fn node_names_resolve_inside_hosts() {
     let root = temp_root();
     unsafe {
