@@ -3,193 +3,462 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>nanonet — Linux network emulator</title>
-  <meta name="description" content="Build virtual networks on Linux with real hosts, switches and links. A Mininet-style network emulator written in Rust.">
+  <title>nanonet: Linux network emulator</title>
+  <meta name="description" content="Run a network of hosts, switches and links on one Linux machine. Set bandwidth, delay and loss, run your programs in it, and check the results from a shell, YAML, Rust or CI.">
   <link rel="canonical" href="https://nanonet.dev/">
   <link rel="icon" href="assets/nanonet.svg" type="image/svg+xml">
-  <meta name="theme-color" content="#14161a">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131518" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="nanonet">
-  <meta property="og:title" content="nanonet — Linux network emulator">
-  <meta property="og:description" content="Build virtual networks on Linux with real hosts, switches and links. A Mininet-style network emulator written in Rust.">
+  <meta property="og:title" content="nanonet: Linux network emulator">
+  <meta property="og:description" content="Run a network of hosts, switches and links on one Linux machine, with the bandwidth, delay and loss you choose.">
   <meta property="og:url" content="https://nanonet.dev/">
   <meta property="og:image" content="https://nanonet.dev/assets/nanonet.png">
   <meta name="twitter:card" content="summary">
   <style>
     :root {
-      color-scheme: dark;
-      --bg: #14161a;
-      --fg: #e6e8eb;
-      --muted: #a2a8b0;
-      --card: #1b1e24;
-      --border: #2c313a;
-      --accent: #7cc79c;
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #17191d;
+      --muted: #575d66;
+      --panel: #f5f6f7;
+      --line: #dcdfe3;
+      --accent: #b9410a;
     }
-    * { box-sizing: border-box; }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #131518;
+        --fg: #e7e9ec;
+        --muted: #a3a9b2;
+        --panel: #1b1e22;
+        --line: #32363c;
+        --accent: #fb9350;
+      }
+    }
+    * { box-sizing: border-box; min-width: 0; }
+    html { scroll-padding-top: 1rem; }
     body {
       margin: 0;
-      min-height: 100vh;
-      display: flex;
-      padding: 2rem 1.25rem;
       background: var(--bg);
       color: var(--fg);
-      font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
     }
-    .page { width: 100%; max-width: 760px; margin: auto; text-align: center; }
-    .logo { width: 72px; height: 72px; }
-    h1 { margin: 0.5rem 0 0; font-size: clamp(2rem, 6vw, 2.6rem); letter-spacing: -0.02em; }
-    h2 {
-      margin: 2rem 0 0.6rem;
-      color: var(--muted);
-      font-size: 0.75rem;
-      font-weight: 600;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-    .tagline { max-width: 36rem; margin: 0.35rem auto 0; color: var(--muted); }
-    .note { max-width: 36rem; margin: 0.65rem auto 0; color: var(--muted); font-size: 0.9rem; }
-    .beta { margin-top: 1.5rem; }
-    a { color: var(--accent); text-decoration: none; text-underline-offset: 2px; }
-    a:hover { text-decoration: underline; }
-    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 1.25rem; }
+    a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+    a:focus-visible, button:focus-visible, pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
+    h1 { margin: 0; font-size: clamp(2rem, 4.5vw, 2.9rem); }
+    h2 { margin: 0 0 0.6rem; font-size: 1.6rem; }
+    h3 { margin: 0 0 0.35rem; font-size: 1.08rem; letter-spacing: 0; }
+    p { margin: 0 0 1rem; }
+    .lead { margin-top: 1rem; color: var(--muted); font-size: 1.12rem; }
+    .intro { max-width: 44rem; color: var(--muted); }
+    .small { color: var(--muted); font-size: 0.9rem; }
     code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-
-    button { color: var(--fg); font: inherit; cursor: pointer; }
-    .tabs {
-      display: flex;
-      width: fit-content;
-      margin: 0 auto 0.6rem;
-      border-bottom: 1px solid var(--border);
-    }
-    .tab {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      padding: 0.45rem 0.75rem;
-      border: 0;
-      border-bottom: 2px solid transparent;
-      background: transparent;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    .tab svg {
-      width: 1.1em;
-      height: 1.1em;
-      fill: none;
-      stroke: currentColor;
-      stroke-width: 2;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-    }
-    .tab:hover { color: var(--fg); }
-    .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-    .install { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
-    .install code, .install button {
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: var(--card);
-    }
-    .install code {
-      max-width: 100%;
-      padding: 0.9rem 0.95rem;
-      font-size: 0.92rem;
+    code { font-size: 0.9em; }
+    pre {
+      margin: 0;
+      padding: 0.9rem 1rem;
       overflow-x: auto;
-      white-space: nowrap;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+      font-size: 0.84rem;
+      line-height: 1.6;
     }
-    .install button { min-width: 6rem; padding: 0.7rem 1.1rem; }
-    .install button:hover { border-color: var(--accent); }
-    .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.25rem; margin: 1.75rem 0; }
-    .shot { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; }
-    footer { margin-top: 2.5rem; color: var(--muted); font-size: 0.85rem; }
-    footer a { color: inherit; text-decoration: underline; }
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      margin: -1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      white-space: nowrap;
+    pre code { font-size: inherit; }
+    pre b { color: var(--accent); font-weight: 600; }
+    pre i { color: var(--muted); font-style: normal; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: 0.4rem; color: var(--muted); font-size: 0.88rem; }
+    section { padding: 3.25rem 0; border-top: 1px solid var(--line); }
+    .two { display: grid; gap: 1.5rem; }
+
+    .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.5rem; padding-block: 0.9rem; }
+    .brand { display: flex; align-items: center; gap: 0.6rem; margin-right: auto; color: var(--fg); font-size: 1.1rem; font-weight: 650; text-decoration: none; }
+    .brand img { display: block; }
+    .top nav { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+    .top nav a { padding: 0.35rem 0; color: var(--fg); text-decoration: none; }
+    .top nav a:hover { text-decoration: underline; }
+
+    .hero { display: grid; gap: 2.5rem; padding-block: 2.5rem 3.5rem; }
+
+    button { color: inherit; font: inherit; cursor: pointer; }
+    .tabs { display: flex; gap: 1.25rem; margin-top: 1.75rem; }
+    .tabs button { min-height: 2.5rem; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); }
+    .tabs [aria-selected="true"] { border-color: var(--accent); color: var(--fg); }
+    .install { display: flex; margin: 0.5rem 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+    .install code { flex: 1; padding: 0.8rem 1rem; overflow-x: auto; white-space: nowrap; }
+    .install button { flex: none; width: 5.5rem; border: 0; border-left: 1px solid var(--line); background: none; }
+    .install button:hover { color: var(--accent); }
+
+    .net { border: 1px solid var(--line); border-radius: 6px; }
+    .net svg { display: block; width: 100%; height: auto; }
+    .net .node { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+    .net .wire { stroke: var(--fg); stroke-width: 2; }
+    .net .shaped { stroke: var(--accent); stroke-width: 3; }
+    .net[data-state="down"] .shaped { stroke-dasharray: 5 9; }
+    .net text { fill: var(--fg); font-size: 15px; text-anchor: middle; }
+    .net text.sub { fill: var(--muted); font-size: 13px; }
+    .net text.cond { fill: var(--accent); font-weight: 600; }
+    .choice { display: grid; grid-template-columns: repeat(3, 1fr); border-block: 1px solid var(--line); }
+    .choice button { min-height: 2.75rem; padding: 0.4rem; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); font-size: 0.92rem; }
+    .choice button:first-child { border-left: 0; }
+    .choice [aria-pressed="true"] { background: var(--panel); color: var(--fg); font-weight: 600; }
+    .net dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1.25rem; margin: 0; padding: 1rem; font-size: 0.92rem; }
+    .net dt { color: var(--muted); }
+    .net dd { margin: 0; }
+
+    .use { display: grid; gap: 1rem; padding: 1.75rem 0; border-top: 1px solid var(--line); }
+    .use:first-of-type { margin-top: 1rem; }
+    .use:last-child { padding-bottom: 0; }
+    .use p { color: var(--muted); }
+    .use p:last-child { margin: 0; }
+
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 0.6rem 1.25rem 0.6rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    thead th { color: var(--muted); font-size: 0.9rem; font-weight: 500; }
+    tbody th { width: 10rem; font-weight: 600; }
+    ul { margin: 0; padding-left: 1.1rem; }
+    li { margin-bottom: 0.45rem; }
+
+    .docs { display: grid; gap: 1.75rem; margin-top: 1.5rem; }
+    .docs ul { padding: 0; list-style: none; }
+    .docs span { display: block; color: var(--muted); font-size: 0.9rem; line-height: 1.45; }
+
+    footer { padding: 1.75rem 0 2.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
+    footer .wrap { display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem; }
+    footer a { color: inherit; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+    @media (min-width: 640px) {
+      .docs { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (min-width: 860px) {
+      .hero { grid-template-columns: 1fr 1fr; align-items: center; gap: 3.5rem; padding-block: 3.5rem 4.5rem; }
+      .two { grid-template-columns: 5fr 6fr; }
+      .two.even { grid-template-columns: 1fr 1fr; gap: 3rem; }
+      .use { grid-template-columns: 5fr 12fr; gap: 2.5rem; }
     }
     @media (max-width: 520px) {
-      .install code { flex: 1 1 100%; font-size: 0.82rem; }
+      th, td { padding-right: 0.75rem; }
+      .stack tr { display: block; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+      .stack th, .stack td { display: block; width: auto; padding: 0; border: 0; }
     }
   </style>
 </head>
 <body>
-  <div class="page">
-    <header>
-      <img class="logo" src="assets/nanonet.svg" alt="" width="72" height="72">
-      <h1>nanonet</h1>
-      <p class="tagline">
-        Build virtual networks on Linux with real hosts, switches and links.
-        A Mininet-style network emulator written in Rust.
-      </p>
-    </header>
+  <header class="wrap top">
+    <a class="brand" href="/"><img src="assets/nanonet.svg" alt="" width="30" height="30">nanonet</a>
+    <nav aria-label="Main">
+      <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/README.md">Docs</a>
+      <a href="https://github.com/nanonet-dev/nanonet/tree/main/examples">Examples</a>
+      <a href="https://github.com/nanonet-dev/nanonet/releases">Releases</a>
+      <a href="https://github.com/nanonet-dev/nanonet">GitHub</a>
+    </nav>
+  </header>
 
-    <main>
-      <section aria-labelledby="install">
-        <h2 id="install">Install</h2>
-        <div class="tabs" role="tablist" aria-label="Install method">
-          <button type="button" class="tab" role="tab" id="tab-script" aria-selected="true" aria-controls="install-panel">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg>
-            Script
-          </button>
-          <button type="button" class="tab" role="tab" id="tab-cargo" aria-selected="false" aria-controls="install-panel" tabindex="-1">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5zM3.5 7.25L12 12l8.5-4.75M12 12v9.5"/></svg>
-            Cargo
-          </button>
-        </div>
-        <div id="install-panel" role="tabpanel" aria-labelledby="tab-script">
-          <div class="install">
-            <code id="command">curl -fsSL https://nanonet.dev/install.sh | sh</code>
-            <button type="button" id="copy" aria-label="Copy install command">Copy</button>
-            <span id="copy-status" class="sr-only" aria-live="polite"></span>
+  <main>
+    <div class="wrap hero">
+      <div>
+        <h1>Emulate a network on one Linux machine</h1>
+        <p class="lead">
+          nanonet creates hosts, switches and links from a YAML file or Rust code. You set
+          the bandwidth, delay and loss of each link, run your own programs in the hosts,
+          and see how they cope.
+        </p>
+
+        <div id="install">
+          <div class="tabs" role="tablist" aria-label="Install method">
+            <button type="button" role="tab" id="tab-script" aria-selected="true" aria-controls="install-panel">Install script</button>
+            <button type="button" role="tab" id="tab-cargo" aria-selected="false" aria-controls="install-panel" tabindex="-1">Cargo</button>
           </div>
-          <p class="note" id="install-note">Installs a prebuilt Linux binary. No Rust required.</p>
+          <div id="install-panel" role="tabpanel" aria-labelledby="tab-script">
+            <div class="install">
+              <code id="command">curl -fsSL https://nanonet.dev/install.sh | sh</code>
+              <button type="button" id="copy" aria-label="Copy install command">Copy</button>
+            </div>
+            <p class="small" id="install-note">Prebuilt binary for x86-64 and ARM64, checked against its SHA-256 checksum.</p>
+          </div>
+          <span id="copy-status" class="sr-only" aria-live="polite"></span>
+          <noscript><p class="small">With Cargo: <code>cargo install nanonet-cli</code></p></noscript>
         </div>
-        <noscript><p class="note">With Cargo: <code>cargo install nanonet-cli</code></p></noscript>
-      </section>
+        <p class="small">
+          Beta, MIT licensed. The YAML format and the Rust API can still change between
+          releases.
+        </p>
+      </div>
 
-      <nav class="links" aria-label="Project links">
-        <a href="https://github.com/nanonet-dev/nanonet">GitHub</a>
-        <a href="https://github.com/nanonet-dev/nanonet/tree/main/docs">Documentation</a>
-        <a href="https://github.com/nanonet-dev/nanonet/releases">Releases</a>
-      </nav>
+      <figure class="net" id="net" data-state="start">
+        <svg viewBox="0 0 420 135" role="img" aria-label="A laptop and a server connected through the switch s1. The link between the laptop and s1 is limited.">
+          <line class="shaped" x1="110" y1="80" x2="185" y2="80"/>
+          <line class="wire" x1="235" y1="80" x2="310" y2="80"/>
+          <rect class="node" x="12" y="50" width="98" height="60" rx="4"/>
+          <rect class="node" x="185" y="56" width="50" height="48" rx="24"/>
+          <rect class="node" x="310" y="50" width="98" height="60" rx="4"/>
+          <text x="61" y="77">laptop</text><text class="sub" x="61" y="97">10.10.0.1</text>
+          <text x="210" y="85">s1</text>
+          <text x="359" y="77">server</text><text class="sub" x="359" y="97">10.10.0.2</text>
+          <text class="cond" x="147" y="32" id="cond">20 Mbps, 15 ms</text>
+          <text class="sub" x="273" y="32">no limits</text>
+        </svg>
+        <div class="choice" role="group" aria-label="Condition of the link between laptop and s1">
+          <button type="button" data-state="start" aria-pressed="true">As deployed</button>
+          <button type="button" data-state="slow" aria-pressed="false">Slow it down</button>
+          <button type="button" data-state="down" aria-pressed="false">Cut it</button>
+        </div>
+        <dl aria-live="polite">
+          <dt>Set with</dt><dd><code id="set">bw: 20, delay: 15ms</code></dd>
+          <dt>Ping</dt><dd id="ping">30.2 ms round trip</dd>
+          <dt>TCP</dt><dd id="tcp">18.9 Mbps, laptop to server</dd>
+        </dl>
+      </figure>
+    </div>
 
-      <img class="shot" src="assets/nanonet-terminal.svg" width="1000" height="772" alt="Terminal session: validating a topology, deploying three hosts, pinging between all of them and opening a shell inside h1">
+    <section aria-labelledby="example">
+      <div class="wrap">
+        <h2 id="example">From a file to a running network</h2>
+        <p class="intro">
+          This is the network in the diagram. A delay applies in each direction, so 15 ms on
+          the link adds 30 ms to a ping.
+        </p>
+        <div class="two">
+          <figure>
+            <figcaption>topology.yaml</figcaption>
+<pre tabindex="0"><code>name: branch-office
+ipbase: 10.10.0.0/24
 
-      <p class="note beta">Early beta. Linux only. Usually needs root.</p>
-    </main>
+nodes:
+  - { name: laptop, type: Host }
+  - { name: server, type: Host }
+  - { name: s1, type: Switch }
 
-    <footer>
-      <a href="https://github.com/nanonet-dev/nanonet/blob/main/LICENSE">MIT licensed</a> ·
+links:
+  - { node_a: laptop, node_b: s1, bw: 20, delay: 15ms }
+  - { node_a: server, node_b: s1 }</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Terminal (deployment messages left out)</figcaption>
+<pre tabindex="0"><code><i>$</i> <b>sudo nanonet up topology.yaml</b>
+<i>nanonet&gt;</i> <b>pingall</b>
+*** Ping: testing all host pairs
+*** Results: 1/1 passed
+<i>nanonet&gt;</i> <b>iperf laptop server 5</b>
+*** iperf: laptop -&gt; server: 18.90 Mbits/sec
+<i>nanonet&gt;</i> <b>link laptop s1 bw=5,delay=40ms</b>
+*** link laptop &lt;-&gt; s1 reconfigured (1 link(s))
+<i>nanonet&gt;</i> <b>iperf laptop server 5</b>
+*** iperf: laptop -&gt; server: 4.69 Mbits/sec
+<i>nanonet&gt;</i> <b>laptop bash</b>        <i># a shell inside the host</i>
+<i>nanonet&gt;</i> <b>exit</b>               <i># removes the network</i></code></pre>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="ways">
+      <div class="wrap">
+        <h2 id="ways">Automate it</h2>
+        <p class="intro">
+          The shell is for exploring. To repeat a test, or to build on nanonet, use one of
+          these with the same topology file.
+        </p>
+
+        <div class="use">
+          <div>
+            <h3>Scenarios, for scripts and CI</h3>
+            <p>
+              Change the network on a schedule, then check reachability, latency, loss or
+              throughput. The command fails if a check does.
+            </p>
+            <p><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/experiments.md">Write a scenario</a></p>
+          </div>
+<pre tabindex="0"><code><i># scenario.yaml</i>
+steps:
+  - at: 500ms
+    action: link_params
+    a: laptop
+    b: s1
+    params: bw=5,delay=40ms
+checks:
+  - { type: latency_max_ms, source: laptop, target: server, max: 120 }
+  - { type: throughput_min_mbps, source: laptop, target: server, min: 4 }
+
+<i>$</i> <b>sudo nanonet run topology.yaml --scenario scenario.yaml</b>
+*** PASS: check 1: latency laptop -&gt; server &lt;= 120 ms (loss=0.0% avg_rtt=100.34 ms)
+*** PASS: check 2: throughput laptop -&gt; server &gt;= 4 Mbps (4.60 Mbits/sec)</code></pre>
+        </div>
+
+        <div class="use">
+          <div>
+            <h3>Rust, for integration tests</h3>
+            <p>
+              Deploy a network inside a test, start your program in a host and break the link
+              while it runs.
+            </p>
+            <p><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/library.md">Library guide</a>, <a href="https://docs.rs/nanonet">API on docs.rs</a></p>
+          </div>
+<pre tabindex="0"><code>use nanonet::{runtime::Runtime, topology::Topology};
+
+fn main() -&gt; nanonet::Result&lt;()&gt; {
+    let topology = Topology::from_yaml("topology.yaml")?;
+    let net = Runtime::deploy(topology)?;
+
+    let laptop = net.host("laptop").expect("in topology.yaml");
+    laptop.run_shell("ping -c 3 server")?;
+
+    net.set_link_state("laptop", "s1", false)?;
+    assert!(!net.ping_pair("laptop", "server", 1)?);
+    Ok(())
+} <i>// dropping `net` removes everything</i></code></pre>
+        </div>
+
+        <div class="use">
+          <div>
+            <h3>HTTP, for other languages</h3>
+            <p>
+              <code>nanonet serve</code> runs a daemon with a JSON API. It listens on a Unix
+              socket that only its user and root can open, or on TCP with a token.
+            </p>
+            <p><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/daemon.md">API reference</a></p>
+          </div>
+<pre tabindex="0"><code><i>$</i> <b>sudo nanonet serve &amp;</b>
+<i>$</i> <b>sudo curl --unix-socket /run/nanonet/nanonet.sock \
+    --data-binary @topology.yaml http://localhost/labs</b>
+{"hosts":2,"id":"branch-office","links":2,"switches":1,"topology_hash":"..."}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="features">
+      <div class="wrap">
+        <h2 id="features">What you can configure</h2>
+        <table class="stack">
+          <tbody>
+            <tr><th scope="row">Links</th><td>Bandwidth, delay, jitter, loss, corruption, reordering, duplication and queue size, with different values in each direction. All can change while the network runs.</td></tr>
+            <tr><th scope="row">Switches</th><td>Linux bridges, or Open vSwitch with VLANs, OpenFlow flows and external controllers.</td></tr>
+            <tr><th scope="row">Hosts</th><td>IPv4 and IPv6 addresses, gateways, routing, MAC addresses and CPU limits. Any program on your machine can run in a host.</td></tr>
+            <tr><th scope="row">Templates</th><td><code>single</code>, <code>reversed</code>, <code>linear</code>, <code>tree</code> and <code>torus</code> networks without a file: <code>nanonet up --topo tree,2,2</code></td></tr>
+            <tr><th scope="row">Internet access</th><td>An optional NAT gateway, with <code>--nat</code> or <code>nat: true</code>.</td></tr>
+            <tr><th scope="row">Results</th><td>Interface counters, packet captures and a folder with the topology, routes and check results of each run.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="requirements">
+      <div class="wrap two even">
+        <div>
+          <h2 id="requirements">Before you install</h2>
+          <ul>
+            <li><b>Linux only.</b> Mainstream distributions have the kernel features it needs. <code>nanonet doctor</code> checks your machine.</li>
+            <li><b>Root to deploy</b>, or <code>--rootless</code> where the system allows unprivileged user namespaces. <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/operations.md#rootless-mode">Rootless limits</a></li>
+            <li><b>Some features use other tools:</b> <code>iperf</code> for throughput, <code>tcpdump</code> for captures, <code>iptables</code> or <code>nft</code> for Internet access, and Open vSwitch.</li>
+            <li><b>Hosts are not a sandbox.</b> They have their own network, but share your files, users and processes.</li>
+            <li><b>Results depend on your machine.</b> A busy CPU changes them, so leave a margin in checks. <a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/measurement.md#accuracy">Accuracy</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2 id="mininet">If you know Mininet</h2>
+          <p>
+            The model is the same, and so are many shell commands. Topologies are YAML or Rust
+            instead of Python, and switches are Linux bridges unless you choose Open vSwitch.
+          </p>
+          <div class="scroll">
+            <table>
+              <thead><tr><th scope="col">Mininet</th><th scope="col">nanonet</th></tr></thead>
+              <tbody>
+                <tr><td><code>mn --topo tree,2,2</code></td><td><code>nanonet up --topo tree,2,2</code></td></tr>
+                <tr><td><code>mn --custom topo.py</code></td><td><code>nanonet up topology.yaml</code></td></tr>
+                <tr><td><code>h1.cmd('...')</code></td><td><code>host.output_shell("...")</code></td></tr>
+                <tr><td><code>mn -c</code></td><td><code>nanonet clean</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="small" style="margin-top: 1rem"><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/compatibility.md">Full comparison, and what is missing</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="docs">
+      <div class="wrap">
+        <h2 id="docs">Documentation</h2>
+        <div class="docs">
+          <div>
+            <h3>Learn</h3>
+            <ul>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/getting-started.md">Getting started</a><span>Install, deploy and explore a first network</span></li>
+              <li><a href="https://github.com/nanonet-dev/nanonet/tree/main/examples">Examples</a><span>Topologies, scenarios and Rust programs to run</span></li>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/troubleshooting.md">Troubleshooting</a><span>Common errors and fixes</span></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Look up</h3>
+            <ul>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/yaml-reference.md">YAML topologies</a><span>Every field for nodes and links</span></li>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/cli.md">Commands and shell</a><span>Every command and option</span></li>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/measurement.md">Link shaping</a><span>What delay and bandwidth mean per direction</span></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Go further</h3>
+            <ul>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/operations.md">Operations</a><span>Rootless mode, containers, systemd and CI</span></li>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/architecture.md">Architecture</a><span>How it uses the kernel and Open vSwitch</span></li>
+              <li><a href="https://github.com/nanonet-dev/nanonet/blob/main/docs/development.md">Development</a><span>Build, test and release nanonet</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a href="https://github.com/nanonet-dev/nanonet/blob/main/LICENSE">MIT license</a>
+      <a href="https://github.com/nanonet-dev/nanonet/issues">Report a problem</a>
       <a href="mailto:contact@nanonet.dev">contact@nanonet.dev</a>
-    </footer>
-  </div>
+    </div>
+  </footer>
+
   <script>
+    const $ = (id) => document.getElementById(id);
+
+    // Results of a real run of the topology on this page.
+    const states = {
+      start: { cond: '20 Mbps, 15 ms', set: 'bw: 20, delay: 15ms', ping: '30.2 ms round trip', tcp: '18.9 Mbps, laptop to server' },
+      slow: { cond: '5 Mbps, 40 ms', set: 'link laptop s1 bw=5,delay=40ms', ping: '80.3 ms round trip', tcp: '4.7 Mbps, laptop to server' },
+      down: { cond: 'down', set: 'link laptop s1 down', ping: 'Network is unreachable', tcp: 'No connection' },
+    };
+    const choices = document.querySelectorAll('.choice button');
+    for (const button of choices) {
+      button.addEventListener('click', () => {
+        for (const other of choices) other.setAttribute('aria-pressed', String(other === button));
+        $('net').dataset.state = button.dataset.state;
+        for (const [id, text] of Object.entries(states[button.dataset.state])) $(id).textContent = text;
+      });
+    }
+
     const methods = {
       'tab-script': {
         command: 'curl -fsSL https://nanonet.dev/install.sh | sh',
-        note: 'Installs a prebuilt Linux binary. No Rust required.',
+        note: 'Prebuilt binary for x86-64 and ARM64, checked against its SHA-256 checksum.',
       },
       'tab-cargo': {
         command: 'cargo install nanonet-cli',
-        note: 'Builds from source. Requires Rust 1.95+.',
+        note: 'Builds from source. Needs Rust 1.95 or later.',
       },
     };
     const tabs = [...document.querySelectorAll('[role="tab"]')];
-    const panel = document.getElementById('install-panel');
-    const command = document.getElementById('command');
-    const note = document.getElementById('install-note');
-    const copy = document.getElementById('copy');
-    const status = document.getElementById('copy-status');
+    const copy = $('copy');
     let timer;
 
     function resetCopy() {
       clearTimeout(timer);
       copy.textContent = 'Copy';
-      status.textContent = '';
+      $('copy-status').textContent = '';
     }
 
     function select(tab) {
@@ -197,9 +466,9 @@
         other.setAttribute('aria-selected', String(other === tab));
         other.tabIndex = other === tab ? 0 : -1;
       }
-      panel.setAttribute('aria-labelledby', tab.id);
-      command.textContent = methods[tab.id].command;
-      note.textContent = methods[tab.id].note;
+      $('install-panel').setAttribute('aria-labelledby', tab.id);
+      $('command').textContent = methods[tab.id].command;
+      $('install-note').textContent = methods[tab.id].note;
       resetCopy();
     }
 
@@ -208,8 +477,7 @@
       tab.addEventListener('keydown', (event) => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
-        const step = event.key === 'ArrowRight' ? 1 : -1;
-        const next = tabs[(index + step + tabs.length) % tabs.length];
+        const next = tabs[(index + 1) % tabs.length];
         select(next);
         next.focus();
       });
@@ -218,13 +486,13 @@
     copy.addEventListener('click', async () => {
       resetCopy();
       try {
-        await navigator.clipboard.writeText(command.textContent);
+        await navigator.clipboard.writeText($('command').textContent);
         copy.textContent = 'Copied';
-        status.textContent = 'Install command copied.';
+        $('copy-status').textContent = 'Install command copied.';
       } catch {
-        window.getSelection().selectAllChildren(command);
+        window.getSelection().selectAllChildren($('command'));
         copy.textContent = 'Selected';
-        status.textContent = 'Clipboard unavailable. The command is selected; copy it manually.';
+        $('copy-status').textContent = 'Clipboard unavailable. The command is selected; copy it manually.';
       }
       timer = setTimeout(resetCopy, 2000);
     });
